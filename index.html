@@ -1,1 +1,76 @@
 index.html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IC BATTLE ZONE</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#050505;color:white;font-family:Arial,sans-serif}
+header{padding:20px;background:#101010;border-bottom:1px solid #00e5ff;display:flex;justify-content:space-between;align-items:center}
+.logo{color:#00e5ff;font-size:21px;font-weight:bold}
+.balance{color:#00e5ff}
+nav{display:flex;justify-content:space-around;padding:15px 5px;background:#151515}
+nav a{color:white;text-decoration:none;font-size:13px}
+.hero{padding:35px 20px;text-align:center;background:linear-gradient(145deg,#101010,#00333c)}
+h1{color:#00e5ff;font-size:30px}
+button{background:#00e5ff;color:black;border:0;padding:13px 22px;border-radius:7px;font-weight:bold}
+section{padding:20px}
+.card{background:#151515;border:1px solid #292929;border-radius:12px;padding:18px;margin:12px 0}
+.card h3{color:#00e5ff}
+.muted{color:#aaa;font-size:14px}
+footer{text-align:center;padding:25px;color:#888;border-top:1px solid #222}
+</style>
+</head>
+<body>
+<header>
+<div class="logo">IC BATTLE ZONE</div>
+<div class="balance">🪙 0 Coins</div>
+</header>
+<nav>
+<a href="#home">Home</a>
+<a href="#tournaments">Matches</a>
+<a href="#results">Results</a>
+<a href="#profile">Profile</a>
+</nav>
+<div class="hero" id="home">
+<h1>WELCOME PLAYER!</h1>
+<p>ENTER THE BATTLE. BECOME A CHAMPION.</p>
+<button onclick="document.getElementById('tournaments').scrollIntoView()">EXPLORE TOURNAMENTS</button>
+</div>
+<section id="tournaments">
+<h2>🔥 Upcoming Tournaments</h2>
+<div class="card">
+<h3>FREE FIRE SOLO MATCH</h3>
+<p class="muted">Entry Fee: 12 Coins</p>
+<p>Prize Pool: To be announced</p>
+<p>Slots: 48</p>
+<button onclick="alert('Tournament registration will be available soon!')">VIEW TOURNAMENT</button>
+</div>
+<div class="card">
+<h3>ACTIVE MATCHES</h3>
+<p class="muted">No active matches currently.</p>
+</div>
+</section>
+<section id="results">
+<h2>🏆 Recent Winners</h2>
+<div class="card">
+<p class="muted">Tournament results will appear here.</p>
+</div>
+</section>
+<section id="profile">
+<h2>👤 My Profile</h2>
+<div class="card">
+<p>Player: Guest</p>
+<p>Balance: 0 Coins</p>
+<p class="muted">Login system coming soon.</p>
+</div>
+</section>
+<footer>
+IC BATTLE ZONE<br>
+Free Fire Esports Tournament Platform
+</footer>
+</body>
+</html>
