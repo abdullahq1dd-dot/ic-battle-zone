@@ -72,8 +72,24 @@ footer{text-align:center;padding:25px;color:#888;border-top:1px solid #222}
 IC BATTLE ZONE<br>
 Free Fire Esports Tournament Platform
 </footer>
-</body>
-   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBbLmVe2TjtlxXaVc7Wcdh-WHH-LiGG9HA",
+  authDomain: "ic-battle-zonw.firebaseapp.com",
+  databaseURL: "https://ic-battle-zonw-default-rtdb.firebaseio.com",
+  projectId: "ic-battle-zonw",
+  storageBucket: "ic-battle-zonw.firebasestorage.app",
+  messagingSenderId: "960241240478",
+  appId: "1:960241240478:web:4e905accfb806dec51ee8f"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const database = firebase.database();
+</script>
+</body>
 </html>
