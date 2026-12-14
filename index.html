@@ -93,3 +93,10 @@ const database = firebase.database();
 </script>
 </body>
 </html>
+
+database.ref(".info/connected").on("value", function(snapshot) {
+  if (snapshot.val() === true) {
+    alert("Firebase Connected Successfully!");
+  }
+});
+
