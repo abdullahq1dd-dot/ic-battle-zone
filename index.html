@@ -90,13 +90,14 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const database = firebase.database();
-</script>
-</body>
-</html>
-
-database.ref(".info/connected").on("value", function(snapshot) {
+  database.ref(".info/connected").on("value", function(snapshot) {
   if (snapshot.val() === true) {
     alert("Firebase Connected Successfully!");
   }
 });
+</script>
+</body>
+</html>
+
+
 
