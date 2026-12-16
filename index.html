@@ -552,3 +552,2275 @@ self.addEventListener('fetch', (e) => {
     }
 
     // ========================================================================
+ // 4. FIREBASE INITIALIZATION & REAL-TIME LISTENERS
+    // ========================================================================
+    function clearFirestoreListeners() {
+      state.unsubscribers.forEach((u) => {
+        try { u(); } catch {}
+      });
+      state.unsubscribers = [];
+      state.roomUnsubs.forEach((u) => {
+        try { u(); } catch {}
+      });
+      state.roomUnsubs = [];
+    }
+
+    async function initFirebaseEngine() {
+      clearFirestoreListeners();
+
+      if (!isFirebaseConfigured()) {
+        state.fbApp = null;
+        state.auth = null;
+        state.db = null;
+        state.authLoading = false;
+        renderApp();
+        return;
+      }
+
+      try {
+        const existing = getApps();
+        for (const app of existing) {
+          await deleteApp(app);
+        }
+
+        const app = initializeApp(state.fbConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        state.fbApp = app;
+        state.auth = auth;
+        state.db = db;
+        state.fbError = null;
+        state.authLoading = true;
+        renderApp();
+
+        onAuthStateChanged(auth, async (user) => {
+          clearFirestoreListeners();
+          state.authUser = user;
+
+          if (!user) {
+            state.userProfile = null;
+            state.wallet = { balance: 0 };
+            state.isAdmin = false;
+            state.myRegistrations = [];
+            state.allRegistrations = [];
+            state.roomCredentials = {};
+            state.notifications = [];
+            state.transactions = [];
+            state.authLoading = false;
+            renderApp();
+            return;
+          }
+
+          // Server-side verification against Firestore `admins/{uid}`
+          try {
+            const adminSnap = await getDoc(doc(db, "admins", user.uid));
+            state.isAdmin = adminSnap.exists();
+          } catch (err) {
+            console.warn("Admin verification check:", err.message);
+            state.isAdmin = false;
+          }
+
+          state.authLoading = false;
+          attachUserRealtimeListeners(db, user.uid);
+          renderApp();
+        });
+      } catch (err) {
+        console.error("Firebase Init Error:", err);
+        state.fbError = err.message;
+        state.authLoading = false;
+        showToast(`Firebase Error: ${err.message}`, "error");
+        renderApp();
+      }
+    }
+
+    function attachUserRealtimeListeners(db, uid) {
+      // 1. Current Player Profile
+      state.unsubscribers.push(
+        onSnapshot(doc(db, "users", uid), (snap) => {
+          if (snap.exists()) {
+            state.userProfile = { id: snap.id, ...snap.data() };
+            renderApp();
+          }
+        })
+      );
+
+      // 2. Tamper-Proof Wallet
+      state.unsubscribers.push(
+        onSnapshot(doc(db, "wallets", uid), (snap) => {
+          state.wallet = snap.exists() ? snap.data() : { balance: 0 };
+          renderApp();
+        })
+      );
+
+      // 3. Tournaments (Admins receive drafts too; normal players receive published tournaments)
+      const tournamentsSource = state.isAdmin
+        ? collection(db, "tournaments")
+        : query(collection(db, "tournaments"), where("status", "!=", "draft"));
+
+      state.unsubscribers.push(
+        onSnapshot(tournamentsSource, (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          state.tournaments = list;
+          renderApp();
+        })
+      );
+
+      // 4. Current User Registrations + Private Room Listeners
+      const regQ = query(collection(db, "registrations"), where("uid", "==", uid));
+      state.unsubscribers.push(
+        onSnapshot(regQ, (snap) => {
+          state.myRegistrations = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          syncRoomCredentialsListeners(db);
+          renderApp();
+        })
+      );
+
+      // 5. Announcements (Updates Player Home Screen in Real Time)
+      state.unsubscribers.push(
+        onSnapshot(collection(db, "announcements"), (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          state.announcements = list;
+          renderApp();
+        })
+      );
+
+      // 6. Notifications (Personal + Broadcast 'ALL')
+      const notifQ = query(collection(db, "notifications"), where("uid", "in", [uid, "ALL"]));
+      state.unsubscribers.push(
+        onSnapshot(notifQ, (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          state.notifications = list;
+          renderApp();
+        })
+      );
+
+      // 7. Coin Wallet Transactions
+      const txQ = query(collection(db, "transactions"), where("uid", "==", uid));
+      state.unsubscribers.push(
+        onSnapshot(txQ, (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          state.transactions = list;
+          renderApp();
+        })
+      );
+
+      // 8. Global Leaderboard Users
+      state.unsubscribers.push(
+        onSnapshot(collection(db, "users"), (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => {
+            if ((b.totalPoints || 0) !== (a.totalPoints || 0)) return (b.totalPoints || 0) - (a.totalPoints || 0);
+            if ((b.totalWins || 0) !== (a.totalWins || 0)) return (b.totalWins || 0) - (a.totalWins || 0);
+            return (b.totalKills || 0) - (a.totalKills || 0);
+          });
+          state.leaderboardUsers = list;
+          renderApp();
+        })
+      );
+
+      // 9. Official Match Results
+      state.unsubscribers.push(
+        onSnapshot(collection(db, "results"), (snap) => {
+          const map = {};
+          snap.docs.forEach((d) => {
+            map[d.id] = { id: d.id, ...d.data() };
+          });
+          state.completedResults = map;
+          renderApp();
+        })
+      );
+
+      // 10. Support Settings
+      state.unsubscribers.push(
+        onSnapshot(doc(db, "settings", "support"), (snap) => {
+          if (snap.exists()) {
+            state.supportSettings = { ...state.supportSettings, ...snap.data() };
+            renderApp();
+          }
+        }, () => {})
+      );
+
+      // 11. Admin-Only Live Stream of All Tournament Registrations
+      if (state.isAdmin) {
+        state.unsubscribers.push(
+          onSnapshot(collection(db, "registrations"), (snap) => {
+            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            list.sort((a, b) => (b.registeredAt?.seconds || 0) - (a.registeredAt?.seconds || 0));
+            state.allRegistrations = list;
+            renderApp();
+          }, () => {})
+        );
+      }
+    }
+
+    function syncRoomCredentialsListeners(db) {
+      state.roomUnsubs.forEach((u) => {
+        try { u(); } catch {}
+      });
+      state.roomUnsubs = [];
+
+      const joinedIds = state.myRegistrations.map((r) => r.tournamentId);
+      joinedIds.forEach((tId) => {
+        const unsub = onSnapshot(
+          doc(db, "matches", tId),
+          (snap) => {
+            if (snap.exists()) {
+              state.roomCredentials[tId] = snap.data();
+              renderApp();
+            }
+          },
+          () => {}
+        );
+        state.roomUnsubs.push(unsub);
+      });
+    }
+
+    // ========================================================================
+    // 5. CUSTOM SVG BRANDING & BANNERS
+    // ========================================================================
+    function getBrandEmblemSVG(size = 36) {
+      return `
+        <svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" class="shrink-0">
+          <defs>
+            <linearGradient id="icGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#00FFFF"/>
+              <stop offset="100%" stop-color="#0088CC"/>
+            </linearGradient>
+          </defs>
+          <path d="M32 4L56 17.5V46.5L32 60L8 46.5V17.5L32 4Z" fill="#0D0D11" stroke="url(#icGrad)" stroke-width="2.5"/>
+          <path d="M32 12L48 21V43L32 52L16 43V21L32 12Z" stroke="#00E5FF" stroke-opacity="0.35" stroke-width="1.2"/>
+          <path d="M32 16L41 32L32 48L23 32L32 16Z" fill="url(#icGrad)"/>
+          <circle cx="32" cy="32" r="4" fill="#050505"/>
+        </svg>
+      `;
+    }
+
+    function getTournamentBannerHTML(t) {
+      const category = esc(t.category || t.mode || "Solo");
+      const map = esc(t.map || "Bermuda");
+      const status = (t.status || "upcoming").toLowerCase();
+
+      let statusBadge = `<span class="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider rounded-full bg-zinc-900/90 text-cyan-400 border border-cyan-500/35">UPCOMING</span>`;
+      if (status === "live" || status === "active") {
+        statusBadge = `<span class="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400 flex items-center gap-1.5 shadow-[0_0_12px_rgba(0,229,255,0.45)]"><span class="w-2 h-2 rounded-full bg-cyan-400 live-dot"></span>LIVE NOW</span>`;
+      } else if (status === "completed") {
+        statusBadge = `<span class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider rounded-full bg-zinc-900/90 text-zinc-400 border border-zinc-700">COMPLETED</span>`;
+      } else if (status === "draft") {
+        statusBadge = `<span class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider rounded-full bg-amber-950/90 text-amber-300 border border-amber-500/50">DRAFT (HIDDEN)</span>`;
+      }
+
+      const bgImageHTML = t.bannerUrl
+        ? `<img src="${esc(t.bannerUrl)}" alt="${esc(t.title)}" class="w-full h-full object-cover opacity-55" onerror="this.style.display='none'"/>`
+        : "";
+
+      return `
+        <div class="relative w-full h-32 overflow-hidden rounded-t-2xl bg-[#08090D] border-b border-cyan-500/20">
+          ${bgImageHTML}
+          <svg class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 400 140" preserveAspectRatio="none">
+            <defs>
+              <pattern id="cyberGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+                <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#00E5FF" stroke-opacity="0.08" stroke-width="1"/>
+              </pattern>
+              <linearGradient id="cyberFade" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.18"/>
+                <stop offset="60%" stop-color="#090A0E" stop-opacity="0.55"/>
+                <stop offset="100%" stop-color="#050505" stop-opacity="0.95"/>
+              </linearGradient>
+            </defs>
+            <rect width="400" height="140" fill="url(#cyberGrid)"/>
+            <rect width="400" height="140" fill="url(#cyberFade)"/>
+            <circle cx="345" cy="35" r="62" stroke="#00E5FF" stroke-opacity="0.16" stroke-width="1.5" fill="none"/>
+            <circle cx="345" cy="35" r="38" stroke="#00E5FF" stroke-opacity="0.26" stroke-width="1" stroke-dasharray="4 4" fill="none"/>
+          </svg>
+          <div class="absolute top-3 left-3 flex items-center gap-2">
+            <span class="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-md bg-black/85 text-cyan-300 border border-cyan-500/45 shadow-[0_0_10px_rgba(0,229,255,0.2)]">${category}</span>
+            <span class="px-2.5 py-1 text-[10px] font-semibold rounded-md bg-[#111114]/90 text-zinc-200 border border-zinc-700/80">📍 ${map}</span>
+          </div>
+          <div class="absolute top-3 right-3">${statusBadge}</div>
+          <div class="absolute bottom-2 left-3 right-3 flex items-center justify-between">
+            <span class="text-[9px] font-mono uppercase tracking-[0.2em] text-cyan-400/75">IC BATTLE ZONE // ${esc(t.gameMode || "Battle Royale")}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // ========================================================================
+     // 6. CORE BUSINESS LOGIC ACTIONS (AUTH, ATOMIC JOIN, COMPLETE ADMIN SUITE)
+    // ========================================================================
+    window.appActions = {
+      setAuthMode(mode) {
+        state.authMode = mode;
+        renderApp();
+      },
+
+      async handleAuthSubmit(e) {
+        e.preventDefault();
+        if (!isFirebaseConfigured() || !state.auth || !state.db) {
+          showToast("Please connect your Firebase project first.", "error");
+          this.openModal("setup");
+          return;
+        }
+
+        const form = e.target;
+        const submitBtn = form.querySelector('button[type="submit"]');
+        const email = (form.email?.value || "").trim();
+        const password = form.password?.value || "";
+        const username = (form.username?.value || "").trim();
+        const freeFireUid = (form.freeFireUid?.value || "").trim();
+
+        submitBtn.disabled = true;
+        const origLabel = submitBtn.textContent;
+        submitBtn.textContent = "Authenticating...";
+
+        try {
+          if (state.authMode === "login") {
+            await signInWithEmailAndPassword(state.auth, email, password);
+            showToast("Welcome back to IC BATTLE ZONE!", "success");
+          } else if (state.authMode === "register") {
+            if (username.length < 3) throw new Error("Username must be at least 3 characters.");
+            if (freeFireUid.length < 5) throw new Error("Enter a valid numeric Free Fire UID.");
+
+            const cred = await createUserWithEmailAndPassword(state.auth, email, password);
+            const uid = cred.user.uid;
+            const playerId = generateUniquePlayerId();
+
+            await setDoc(doc(state.db, "users", uid), {
+              uid,
+              playerId,
+              username,
+              freeFireUid,
+              avatarUrl: "",
+              email: email.toLowerCase(),
+              status: "active",
+              totalWins: 0,
+              totalKills: 0,
+              matchesPlayed: 0,
+              totalPoints: 0,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+
+            await setDoc(doc(state.db, "wallets", uid), {
+              uid,
+              balance: 0,
+              updatedAt: serverTimestamp()
+            });
+
+            await addDoc(collection(state.db, "notifications"), {
+              uid,
+              title: "Welcome to IC BATTLE ZONE!",
+              message: `Your Esports ID ${playerId} is active. Join tournaments and climb the leaderboard!`,
+              type: "system",
+              read: false,
+              createdAt: serverTimestamp()
+            });
+
+            showToast(`Account created! Your Player ID is ${playerId}`, "success");
+          } else if (state.authMode === "forgot") {
+            await sendPasswordResetEmail(state.auth, email);
+            showToast("Password reset email sent! Check your inbox.", "success");
+            state.authMode = "login";
+            renderApp();
+          }
+        } catch (err) {
+          showToast(err.message.replace("Firebase:", "").trim(), "error");
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = origLabel;
+          }
+        }
+      },
+
+      async logout() {
+        if (!state.auth) return;
+        try {
+          await signOut(state.auth);
+          state.activeTab = "home";
+          showToast("Signed out securely.", "info");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      navigate(tab) {
+        if (tab === "admin" && !state.isAdmin) {
+          showToast("Access Denied: Admin privileges required.", "error");
+          return;
+        }
+        state.activeTab = tab;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        renderApp();
+      },
+
+      setHomeCategory(cat) {
+        state.homeCategoryFilter = cat;
+        renderApp();
+      },
+
+      setMatchesFilter(filter) {
+        state.matchesFilter = filter;
+        renderApp();
+      },
+
+      toggleResultExpand(id) {
+        state.expandedResultId = state.expandedResultId === id ? null : id;
+        renderApp();
+      },
+
+      toggleEditProfile(val) {
+        state.editingProfile = val;
+        renderApp();
+      },
+
+      async saveProfile(e) {
+        e.preventDefault();
+        if (!state.db || !state.authUser) return;
+        const form = e.target;
+        const username = (form.username.value || "").trim();
+        const freeFireUid = (form.freeFireUid.value || "").trim();
+        const avatarUrl = (form.avatarUrl.value || "").trim();
+
+        if (username.length < 3) return showToast("Username must be at least 3 characters.", "error");
+        if (freeFireUid.length < 5) return showToast("Free Fire UID must be at least 5 digits.", "error");
+
+        try {
+          await updateDoc(doc(state.db, "users", state.authUser.uid), {
+            username,
+            freeFireUid,
+            avatarUrl,
+            updatedAt: serverTimestamp()
+          });
+          state.editingProfile = false;
+          showToast("Player profile updated!", "success");
+          renderApp();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async openTournamentModal(tournamentId) {
+        state.selectedTournamentId = tournamentId;
+        state.modalParticipants = [];
+        state.activeModal = "tournament";
+        renderModals();
+
+        if (!state.db) return;
+        try {
+          const q = query(collection(state.db, "registrations"), where("tournamentId", "==", tournamentId));
+          const snap = await getDocs(q);
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (a.registeredAt?.seconds || 0) - (b.registeredAt?.seconds || 0));
+          state.modalParticipants = list;
+          renderModals();
+        } catch (err) {
+          console.error("Failed loading participants:", err);
+        }
+      },
+
+      async joinTournament(tournamentId) {
+        if (!state.db || !state.authUser || !state.userProfile) return;
+        if (state.userProfile.status === "suspended") {
+          return showToast("Your account is suspended and cannot join matches.", "error");
+        }
+
+        const tournament = state.tournaments.find((t) => t.id === tournamentId);
+        if (!tournament) return;
+
+        const btn = document.getElementById("btn-join-tournament");
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Securing Your Slot...";
+        }
+
+        const regDocId = `${tournamentId}_${state.authUser.uid}`;
+        const tournamentRef = doc(state.db, "tournaments", tournamentId);
+        const walletRef = doc(state.db, "wallets", state.authUser.uid);
+        const regRef = doc(state.db, "registrations", regDocId);
+
+        try {
+          let paidFee = Number(tournament.entryFee ?? 12);
+
+          await runTransaction(state.db, async (tx) => {
+            const [tSnap, wSnap, rSnap] = await Promise.all([
+              tx.get(tournamentRef),
+              tx.get(walletRef),
+              tx.get(regRef)
+            ]);
+
+            if (!tSnap.exists()) throw new Error("Tournament no longer exists.");
+            if (rSnap.exists()) throw new Error("You are already registered in this tournament.");
+
+            const tData = tSnap.data();
+            const currentJoined = Number(tData.joinedCount || 0);
+            const capacity = Number(tData.maxSlots || 48);
+            paidFee = Number(tData.entryFee ?? 12);
+
+            if ((tData.status || "upcoming") !== "upcoming") {
+              throw new Error("Registration is closed for this match.");
+            }
+            if (currentJoined >= capacity) {
+              throw new Error("Tournament slots are full!");
+            }
+
+            const currentBal = wSnap.exists() ? Number(wSnap.data().balance || 0) : 0;
+            if (currentBal < paidFee) {
+              throw new Error(`Insufficient coins! Entry requires ${paidFee} coins (Balance: ${currentBal}).`);
+            }
+
+            tx.set(
+              walletRef,
+              {
+                uid: state.authUser.uid,
+                balance: currentBal - paidFee,
+                updatedAt: serverTimestamp()
+              },
+              { merge: true }
+            );
+
+            const updatedJoined = currentJoined + 1;
+            const updates = { joinedCount: updatedJoined };
+            if (tData.prizeType === "variable") {
+              const share = Number(tData.variableSharePercent || 80);
+              updates.prizePool = Math.floor(updatedJoined * paidFee * (share / 100));
+            }
+            tx.update(tournamentRef, updates);
+
+            tx.set(regRef, {
+              tournamentId,
+              tournamentTitle: tData.title,
+              uid: state.authUser.uid,
+              playerId: state.userProfile.playerId,
+              username: state.userProfile.username,
+              freeFireUid: state.userProfile.freeFireUid,
+              entryFeePaid: paidFee,
+              registeredAt: serverTimestamp()
+            });
+          });
+
+          await addDoc(collection(state.db, "transactions"), {
+            uid: state.authUser.uid,
+            type: "entry_fee",
+            amount: -paidFee,
+            tournamentId,
+            description: `Joined: ${tournament.title}`,
+            createdAt: serverTimestamp()
+          });
+
+          await addDoc(collection(state.db, "notifications"), {
+            uid: state.authUser.uid,
+            title: "Registration Confirmed!",
+            message: `You joined "${tournament.title}". Check My Matches before start time for Room ID & Password.`,
+            type: "registration",
+            read: false,
+            createdAt: serverTimestamp()
+          });
+
+          showToast("Successfully joined tournament! Slot confirmed.", "success");
+          this.openTournamentModal(tournamentId);
+        } catch (err) {
+          showToast(err.message, "error");
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = `Confirm & Join (${tournament.entryFee ?? 12} Coins)`;
+          }
+        }
+      },
+
+      async cancelRegistration(tournamentId) {
+        if (!state.db || !state.authUser) return;
+        const tournament = state.tournaments.find((t) => t.id === tournamentId);
+        if (!tournament) return;
+
+        const btn = document.getElementById("btn-cancel-tournament");
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Processing Refund...";
+        }
+
+        const regDocId = `${tournamentId}_${state.authUser.uid}`;
+        const tournamentRef = doc(state.db, "tournaments", tournamentId);
+        const walletRef = doc(state.db, "wallets", state.authUser.uid);
+        const regRef = doc(state.db, "registrations", regDocId);
+
+        try {
+          let refundedAmount = 0;
+
+          await runTransaction(state.db, async (tx) => {
+            const [tSnap, wSnap, rSnap] = await Promise.all([
+              tx.get(tournamentRef),
+              tx.get(walletRef),
+              tx.get(regRef)
+            ]);
+
+            if (!rSnap.exists()) throw new Error("Registration not found.");
+            if (!tSnap.exists()) throw new Error("Tournament not found.");
+
+            const tData = tSnap.data();
+            if ((tData.status || "upcoming") !== "upcoming") {
+              throw new Error("Cannot cancel registration after match has started.");
+            }
+
+            refundedAmount = Number(rSnap.data().entryFeePaid ?? tData.entryFee ?? 12);
+            const currentBal = wSnap.exists() ? Number(wSnap.data().balance || 0) : 0;
+            const newJoined = Math.max(0, Number(tData.joinedCount || 1) - 1);
+
+            tx.set(
+              walletRef,
+              {
+                uid: state.authUser.uid,
+                balance: currentBal + refundedAmount,
+                updatedAt: serverTimestamp()
+              },
+              { merge: true }
+            );
+
+            const updates = { joinedCount: newJoined };
+            if (tData.prizeType === "variable") {
+              const share = Number(tData.variableSharePercent || 80);
+              updates.prizePool = Math.floor(newJoined * refundedAmount * (share / 100));
+            }
+            tx.update(tournamentRef, updates);
+            tx.delete(regRef);
+          });
+
+          await addDoc(collection(state.db, "transactions"), {
+            uid: state.authUser.uid,
+            type: "refund",
+            amount: refundedAmount,
+            tournamentId,
+            description: `Refund: Cancelled ${tournament.title}`,
+            createdAt: serverTimestamp()
+          });
+
+          showToast(`Registration cancelled. ${refundedAmount} coins refunded.`, "info");
+          this.openTournamentModal(tournamentId);
+        } catch (err) {
+          showToast(err.message, "error");
+          if (btn) btn.disabled = false;
+        }
+      },
+
+      async markNotifRead(notifId, uid) {
+        if (!state.db || uid === "ALL") return;
+        try {
+          await updateDoc(doc(state.db, "notifications", notifId), { read: true });
+        } catch {}
+      },
+
+      async submitSupportReport(e) {
+        e.preventDefault();
+        if (!state.db || !state.authUser) return;
+        const form = e.target;
+        const subject = (form.subject.value || "").trim();
+        const message = (form.message.value || "").trim();
+        if (!subject || !message) return;
+
+        try {
+          await addDoc(collection(state.db, "reports"), {
+            uid: state.authUser.uid,
+            playerId: state.userProfile?.playerId || "Unknown",
+            username: state.userProfile?.username || "Player",
+            subject,
+            message,
+            status: "open",
+            createdAt: serverTimestamp()
+          });
+          form.reset();
+          showToast("Support ticket submitted! Admins will review shortly.", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      notifyDisabledPayments(featureName) {
+        showToast(
+          `${featureName} is disabled until a later development stage with adult supervision and regulatory compliance.`,
+          "info"
+        );
+      },
+
+      openModal(modalName) {
+        state.activeModal = modalName;
+        renderModals();
+      },
+
+      closeModal() {
+        state.activeModal = null;
+        state.selectedTournamentId = null;
+        renderModals();
+      },
+
+      setSetupTab(tab) {
+        state.setupTab = tab;
+        renderModals();
+      },
+
+      parseFirebaseSnippet() {
+        const raw = document.getElementById("fb-raw-snippet")?.value || "";
+        const extract = (key) => {
+          const regex = new RegExp(`${key}\\s*:\\s*["']([^"']+)["']`);
+          const m = raw.match(regex);
+          return m ? m[1] : "";
+        };
+        const parsed = {
+          apiKey: extract("apiKey"),
+          authDomain: extract("authDomain"),
+          projectId: extract("projectId"),
+          storageBucket: extract("storageBucket"),
+          messagingSenderId: extract("messagingSenderId"),
+          appId: extract("appId")
+        };
+        if (!parsed.apiKey || !parsed.projectId) {
+          return showToast("Could not detect apiKey & projectId in snippet.", "error");
+        }
+        state.fbConfig = parsed;
+        renderModals();
+        showToast("Fields populated! Click Save & Connect Firebase.", "success");
+      },
+
+      saveFirebaseConfigForm(e) {
+        e.preventDefault();
+        const form = e.target;
+        const cfg = {
+          apiKey: form.apiKey.value.trim(),
+          authDomain: form.authDomain.value.trim(),
+          projectId: form.projectId.value.trim(),
+          storageBucket: form.storageBucket.value.trim(),
+          messagingSenderId: form.messagingSenderId.value.trim(),
+          appId: form.appId.value.trim()
+        };
+        localStorage.setItem(STORAGE_KEY_FB_CONFIG, JSON.stringify(cfg));
+        state.fbConfig = cfg;
+        this.closeModal();
+        showToast("Connecting to Firebase backend...", "success");
+        initFirebaseEngine();
+      },
+
+      // ======================================================================
+      // ADMIN COMMAND CENTER ACTIONS (SERVER-VERIFIED ADMINS ONLY)
+      // ======================================================================
+      setAdminTab(tab) {
+        if (!state.isAdmin) return;
+        state.adminTab = tab;
+        renderApp();
+      },
+
+      editAdminTournament(id) {
+        if (!state.isAdmin) return;
+        state.adminEditingTournamentId = id;
+        renderApp();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      },
+
+      cancelEditAdminTournament() {
+        state.adminEditingTournamentId = null;
+        renderApp();
+      },
+
+      async quickChangeTournamentStatus(id, newStatus) {
+        if (!state.isAdmin || !state.db) return;
+        try {
+          await updateDoc(doc(state.db, "tournaments", id), {
+            status: newStatus,
+            updatedAt: serverTimestamp()
+          });
+          showToast(`Tournament status changed to ${newStatus.toUpperCase()}!`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async saveAdminTournament(e) {
+        e.preventDefault();
+        if (!state.isAdmin || !state.db) return;
+        const form = e.target;
+
+        const payload = {
+          title: form.title.value.trim(),
+          bannerUrl: form.bannerUrl.value.trim(),
+          category: form.category.value,
+          mode: form.category.value,
+          gameMode: form.gameMode.value.trim() || "Battle Royale",
+          map: form.map.value,
+          entryFee: Number(form.entryFee.value),
+          maxSlots: Number(form.maxSlots.value),
+          prizeType: form.prizeType.value,
+          prizePool: Number(form.prizePool.value),
+          variableSharePercent: Number(form.variableSharePercent?.value || 80),
+          date: form.date.value,
+          time: form.time.value,
+          status: form.status.value,
+          rules: form.rules.value,
+          updatedAt: serverTimestamp()
+        };
+
+        try {
+          if (state.adminEditingTournamentId) {
+            await updateDoc(doc(state.db, "tournaments", state.adminEditingTournamentId), payload);
+            showToast("Tournament updated in real time!", "success");
+          } else {
+            await addDoc(collection(state.db, "tournaments"), {
+              ...payload,
+              joinedCount: 0,
+              createdAt: serverTimestamp()
+            });
+            showToast(
+              payload.status === "draft"
+                ? "Tournament saved as Draft."
+                : "New tournament published to player Home screen!",
+              "success"
+            );
+          }
+          state.adminEditingTournamentId = null;
+          renderApp();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async deleteAdminTournament(id) {
+        if (!state.isAdmin || !state.db) return;
+        try {
+          await deleteDoc(doc(state.db, "tournaments", id));
+          showToast("Tournament deleted.", "info");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      setAdminRegTournamentFilter(val) {
+        state.adminRegTournamentFilter = val;
+        renderApp();
+      },
+
+      async selectAdminRoomTournament(tournamentId) {
+        state.adminRoomTournamentId = tournamentId;
+        state.adminRoomParticipants = [];
+        renderApp();
+
+        if (!tournamentId || !state.db) return;
+        try {
+          const [roomSnap, regSnap] = await Promise.all([
+            getDoc(doc(state.db, "matches", tournamentId)),
+            getDocs(query(collection(state.db, "registrations"), where("tournamentId", "==", tournamentId)))
+          ]);
+
+          state.adminRoomParticipants = regSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          renderApp();
+
+          if (roomSnap.exists()) {
+            const rIdInput = document.getElementById("admin-room-id");
+            const rPassInput = document.getElementById("admin-room-pass");
+            if (rIdInput) rIdInput.value = roomSnap.data().roomId || "";
+            if (rPassInput) rPassInput.value = roomSnap.data().roomPassword || "";
+          }
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async publishRoomCredentials(e) {
+        e.preventDefault();
+        if (!state.isAdmin || !state.db || !state.adminRoomTournamentId) return;
+        const form = e.target;
+        const roomId = form.roomId.value.trim();
+        const roomPassword = form.roomPassword.value.trim();
+        const tournament = state.tournaments.find((t) => t.id === state.adminRoomTournamentId);
+
+        try {
+          await setDoc(doc(state.db, "matches", state.adminRoomTournamentId), {
+            tournamentId: state.adminRoomTournamentId,
+            roomId,
+            roomPassword,
+            published: true,
+            updatedAt: serverTimestamp()
+          });
+
+          for (const p of state.adminRoomParticipants) {
+            await addDoc(collection(state.db, "notifications"), {
+              uid: p.uid,
+              title: "Room ID & Password Available!",
+              message: `Lobby details for "${tournament?.title || "your tournament"}" are now live in My Matches.`,
+              type: "room",
+              read: false,
+              createdAt: serverTimestamp()
+            });
+          }
+
+          showToast(`Room published & ${state.adminRoomParticipants.length} players notified!`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async selectAdminResultTournament(tournamentId) {
+        state.adminResultTournamentId = tournamentId;
+        state.adminResultRows = [];
+        renderApp();
+
+        if (!tournamentId || !state.db) return;
+        if (state.completedResults[tournamentId]?.standings) {
+          state.adminResultRows = JSON.parse(JSON.stringify(state.completedResults[tournamentId].standings));
+          renderApp();
+          return;
+        }
+
+        try {
+          const snap = await getDocs(
+            query(collection(state.db, "registrations"), where("tournamentId", "==", tournamentId))
+          );
+          state.adminResultRows = snap.docs.map((d, idx) => {
+            const data = d.data();
+            return {
+              uid: data.uid,
+              username: data.username,
+              playerId: data.playerId,
+              freeFireUid: data.freeFireUid,
+              rank: idx + 1,
+              kills: 0,
+              placementPoints: 0,
+              totalPoints: 0,
+              prizeWon: 0
+            };
+          });
+          renderApp();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      updateAdminResultRow(uid, field, val) {
+        state.adminResultRows = state.adminResultRows.map((r) => {
+          if (r.uid !== uid) return r;
+          const updated = { ...r, [field]: Number(val) || 0 };
+          updated.totalPoints = Number(updated.placementPoints || 0) + Number(updated.kills || 0);
+          return updated;
+        });
+        const ptsCell = document.getElementById(`pts-${uid}`);
+        const rowObj = state.adminResultRows.find((r) => r.uid === uid);
+        if (ptsCell && rowObj) ptsCell.textContent = rowObj.totalPoints;
+      },
+
+      applyPrizePreset(preset) {
+        const t = state.tournaments.find((x) => x.id === state.adminResultTournamentId);
+        const pool = Number(t?.prizePool || 0);
+        const top5 = [0.40, 0.25, 0.15, 0.12, 0.08];
+        const top10 = [0.30, 0.20, 0.14, 0.10, 0.08, 0.05, 0.04, 0.03, 0.03, 0.03];
+        const weights = preset === "top10" ? top10 : top5;
+
+        state.adminResultRows = state.adminResultRows.map((r) => {
+          const idx = Number(r.rank) - 1;
+          const prizeWon = idx >= 0 && idx < weights.length ? Math.floor(pool * weights[idx]) : 0;
+          return { ...r, prizeWon };
+        });
+        renderApp();
+      },
+
+      async publishResultsAndDistributePrizes() {
+        if (!state.isAdmin || !state.db || !state.adminResultTournamentId) return;
+        const tournament = state.tournaments.find((t) => t.id === state.adminResultTournamentId);
+        if (!tournament) return;
+
+        if (state.completedResults[tournament.id]?.prizeDistributed) {
+          return showToast("Prizes already distributed for this tournament!", "error");
+        }
+
+        const btn = document.getElementById("btn-publish-results");
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Distributing Coins & Updating Ranks...";
+        }
+
+        const sortedStandings = [...state.adminResultRows].sort((a, b) => Number(a.rank) - Number(b.rank));
+        const resultRef = doc(state.db, "results", tournament.id);
+        const tournamentRef = doc(state.db, "tournaments", tournament.id);
+
+        try {
+          await runTransaction(state.db, async (tx) => {
+            const resSnap = await tx.get(resultRef);
+            if (resSnap.exists() && resSnap.data().prizeDistributed === true) {
+              throw new Error("Duplicate reward prevented: Prizes were already paid.");
+            }
+
+            const items = await Promise.all(
+              sortedStandings.map(async (s) => {
+                const userRef = doc(state.db, "users", s.uid);
+                const walletRef = doc(state.db, "wallets", s.uid);
+                const [userSnap, walletSnap] = await Promise.all([tx.get(userRef), tx.get(walletRef)]);
+                return { s, userRef, walletRef, userSnap, walletSnap };
+              })
+            );
+
+            for (const { s, userRef, walletRef, userSnap, walletSnap } of items) {
+              const prize = Number(s.prizeWon || 0);
+              const isWinner = Number(s.rank) === 1;
+
+              if (userSnap.exists()) {
+                const u = userSnap.data();
+                tx.update(userRef, {
+                  matchesPlayed: Number(u.matchesPlayed || 0) + 1,
+                  totalWins: Number(u.totalWins || 0) + (isWinner ? 1 : 0),
+                  totalKills: Number(u.totalKills || 0) + Number(s.kills || 0),
+                  totalPoints: Number(u.totalPoints || 0) + Number(s.totalPoints || 0),
+                  updatedAt: serverTimestamp()
+                });
+              }
+
+              if (prize > 0) {
+                const bal = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
+                tx.set(
+                  walletRef,
+                  {
+                    uid: s.uid,
+                    balance: bal + prize,
+                    updatedAt: serverTimestamp()
+                  },
+                  { merge: true }
+                );
+              }
+            }
+
+            tx.set(resultRef, {
+              tournamentId: tournament.id,
+              tournamentName: tournament.title,
+              totalPrizePool: Number(tournament.prizePool || 0),
+              standings: sortedStandings,
+              prizeDistributed: true,
+              publishedAt: serverTimestamp()
+            });
+
+            tx.update(tournamentRef, { status: "completed" });
+          });
+
+          for (const s of sortedStandings) {
+            const prize = Number(s.prizeWon || 0);
+            if (prize > 0) {
+              await addDoc(collection(state.db, "transactions"), {
+                uid: s.uid,
+                type: "prize_reward",
+                amount: prize,
+                tournamentId: tournament.id,
+                description: `Rank #${s.rank} Prize: ${tournament.title}`,
+                createdAt: serverTimestamp()
+              });
+
+              await addDoc(collection(state.db, "notifications"), {
+                uid: s.uid,
+                title: `Congratulations! Rank #${s.rank}`,
+                message: `You won +${prize} Coins in "${tournament.title}"!`,
+                type: "prize",
+                read: false,
+                createdAt: serverTimestamp()
+              });
+            }
+          }
+
+          showToast("Results published & prize coins credited!", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+          if (btn) btn.disabled = false;
+        }
+      },
+
+      // Leaderboard Direct Ranking & Stats Editor
+      async saveLeaderboardRow(uid) {
+        if (!state.isAdmin || !state.db) return;
+        const pts = Number(document.getElementById(`lb-pts-${uid}`)?.value || 0);
+        const wins = Number(document.getElementById(`lb-wins-${uid}`)?.value || 0);
+        const kills = Number(document.getElementById(`lb-kills-${uid}`)?.value || 0);
+        const matches = Number(document.getElementById(`lb-matches-${uid}`)?.value || 0);
+
+        try {
+          await updateDoc(doc(state.db, "users", uid), {
+            totalPoints: pts,
+            totalWins: wins,
+            totalKills: kills,
+            matchesPlayed: matches,
+            updatedAt: serverTimestamp()
+          });
+          showToast("Leaderboard ranking & stats updated in real time!", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      // Player Profile Manager
+      setAdminPlayerSearch(val) {
+        state.adminPlayerSearch = val;
+        renderApp();
+      },
+
+      editAdminPlayerProfile(uid) {
+        state.adminEditingPlayerUid = state.adminEditingPlayerUid === uid ? null : uid;
+        renderApp();
+      },
+
+      async saveAdminPlayerProfile(e, uid) {
+        e.preventDefault();
+        if (!state.isAdmin || !state.db) return;
+        const form = e.target;
+
+        try {
+          await updateDoc(doc(state.db, "users", uid), {
+            username: form.username.value.trim(),
+            freeFireUid: form.freeFireUid.value.trim(),
+            status: form.status.value,
+            totalPoints: Number(form.totalPoints.value || 0),
+            totalWins: Number(form.totalWins.value || 0),
+            totalKills: Number(form.totalKills.value || 0),
+            matchesPlayed: Number(form.matchesPlayed.value || 0),
+            updatedAt: serverTimestamp()
+          });
+          state.adminEditingPlayerUid = null;
+          showToast("Player profile & stats updated!", "success");
+          renderApp();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async togglePlayerStatus(uid, currentStatus) {
+        if (!state.isAdmin || !state.db) return;
+        const nextStatus = currentStatus === "suspended" ? "active" : "suspended";
+        try {
+          await updateDoc(doc(state.db, "users", uid), {
+            status: nextStatus,
+            updatedAt: serverTimestamp()
+          });
+          showToast(`Player status set to ${nextStatus.toUpperCase()}.`, "info");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      // Announcements Create / Edit / Delete
+      editAdminAnnouncement(id) {
+        state.adminEditingAnnouncementId = id;
+        renderApp();
+      },
+
+      cancelEditAdminAnnouncement() {
+        state.adminEditingAnnouncementId = null;
+        renderApp();
+      },
+
+      async saveAnnouncement(e) {
+        e.preventDefault();
+        if (!state.isAdmin || !state.db) return;
+        const form = e.target;
+        const title = form.title.value.trim();
+        const message = form.message.value.trim();
+        if (!title || !message) return;
+
+        try {
+          if (state.adminEditingAnnouncementId) {
+            await updateDoc(doc(state.db, "announcements", state.adminEditingAnnouncementId), {
+              title,
+              message,
+              updatedAt: serverTimestamp()
+            });
+            state.adminEditingAnnouncementId = null;
+            showToast("Announcement updated on Home screen!", "success");
+          } else {
+            await addDoc(collection(state.db, "announcements"), {
+              title,
+              message,
+              createdAt: serverTimestamp()
+            });
+            await addDoc(collection(state.db, "notifications"), {
+              uid: "ALL",
+              title,
+              message,
+              type: "announcement",
+              read: false,
+              createdAt: serverTimestamp()
+            });
+            showToast("Announcement published to player Home screen!", "success");
+          }
+          form.reset();
+          renderApp();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async deleteAnnouncement(id) {
+        if (!state.isAdmin || !state.db) return;
+        try {
+          await deleteDoc(doc(state.db, "announcements", id));
+          showToast("Announcement deleted.", "info");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+
+      async saveSupportSettings(e) {
+        e.preventDefault();
+        if (!state.isAdmin || !state.db) return;
+        const form = e.target;
+        try {
+          await setDoc(
+            doc(state.db, "settings", "support"),
+            {
+              whatsappNumber: form.whatsappNumber.value.trim(),
+              whatsappLink: form.whatsappLink.value.trim(),
+              supportHours: form.supportHours.value.trim(),
+              instructions: form.instructions.value.trim(),
+              updatedAt: serverTimestamp()
+            },
+            { merge: true }
+          );
+          showToast("Support contact details updated!", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      }
+    };
+
+    // ========================================================================
+    // 7. VIEW RENDERERS
+    // ========================================================================
+    function renderAuthScreen() {
+      const configured = isFirebaseConfigured();
+      const mode = state.authMode;
+
+      return `
+        ${!configured ? `
+          <div class="bg-[#0B1B22] border-b border-cyan-500/40 px-4 py-2.5 flex items-center justify-between gap-3">
+            <span class="text-xs text-cyan-200">⚡ Connect your Firebase Project to activate live Auth & Firestore.</span>
+            <button onclick="appActions.openModal('setup')" class="btn-cyan px-3 py-1.5 rounded-lg text-xs shrink-0">Connect Firebase</button>
+          </div>
+        ` : ""}
+
+        <div class="min-h-screen bg-[#050505] flex flex-col justify-center px-4 py-8 animate-screen">
+          <div class="max-w-md w-full mx-auto">
+            <div class="text-center mb-6">
+              <div class="inline-flex items-center justify-center p-3.5 rounded-2xl bg-[#111114] border border-cyan-500/45 shadow-[0_0_32px_rgba(0,229,255,0.22)] mb-3">
+                ${getBrandEmblemSVG(54)}
+              </div>
+              <h1 class="text-2xl sm:text-3xl font-black tracking-wider text-white">IC BATTLE ZONE</h1>
+              <p class="text-xs font-bold uppercase tracking-[0.2em] text-cyan-400 mt-1">Free Fire Esports Platform</p>
+            </div>
+
+            <div class="esports-card rounded-2xl p-5 sm:p-6">
+              ${mode !== "forgot" ? `
+                <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#08090C] border border-zinc-800 mb-5">
+                  <button type="button" onclick="appActions.setAuthMode('login')" class="py-2.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${mode === "login" ? "btn-cyan" : "text-zinc-400 hover:text-white"}">Player Login</button>
+                  <button type="button" onclick="appActions.setAuthMode('register')" class="py-2.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${mode === "register" ? "btn-cyan" : "text-zinc-400 hover:text-white"}">Register</button>
+                </div>
+              ` : `
+                <div class="mb-4">
+                  <h2 class="text-base font-extrabold text-white">Recover Account Password</h2>
+                  <p class="text-xs text-zinc-400 mt-1">Enter your registered email to receive a reset link.</p>
+                </div>
+              `}
+
+              <form onsubmit="appActions.handleAuthSubmit(event)" class="space-y-3.5">
+                ${mode === "register" ? `
+                  <div>
+                    <label class="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Esports Username</label>
+                    <input type="text" name="username" required placeholder="e.g. IC_ViperYT" class="esports-input w-full px-3.5 py-2.5 rounded-xl text-sm"/>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Free Fire UID (Numeric)</label>
+                    <input type="text" name="freeFireUid" required pattern="[0-9]+" placeholder="e.g. 2489104512" class="esports-input w-full px-3.5 py-2.5 rounded-xl text-sm font-mono"/>
+                  </div>
+                ` : ""}
+
+                <div>
+                  <label class="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Email Address</label>
+                  <input type="email" name="email" required placeholder="player@icbattlezone.com" class="esports-input w-full px-3.5 py-2.5 rounded-xl text-sm"/>
+                </div>
+
+                ${mode !== "forgot" ? `
+                  <div>
+                    <div class="flex items-center justify-between mb-1">
+                      <label class="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Password</label>
+                      ${mode === "login" ? `<button type="button" onclick="appActions.setAuthMode('forgot')" class="text-[11px] text-cyan-400 hover:underline">Forgot Password?</button>` : ""}
+                    </div>
+                    <input type="password" name="password" required minlength="6" placeholder="••••••••" class="esports-input w-full px-3.5 py-2.5 rounded-xl text-sm"/>
+                  </div>
+                ` : ""}
+
+                <button type="submit" class="w-full btn-cyan py-3 rounded-xl text-xs uppercase tracking-wider mt-2">
+                  ${mode === "login" ? "Enter Battle Zone" : mode === "register" ? "Create Player Account" : "Send Password Reset Link"}
+                </button>
+
+                ${mode === "forgot" ? `
+                  <button type="button" onclick="appActions.setAuthMode('login')" class="w-full py-2 text-xs text-zinc-400 hover:text-white">← Back to Login</button>
+                ` : ""}
+              </form>
+
+              <div class="mt-5 pt-4 border-t border-zinc-800/80 flex items-center justify-between text-[11px]">
+                <span class="flex items-center gap-1.5 text-zinc-400">
+                  <span class="w-2 h-2 rounded-full ${configured ? "bg-cyan-400 shadow-[0_0_8px_#00E5FF]" : "bg-amber-400"}"></span>
+                  ${configured ? `Connected: ${esc(state.fbConfig.projectId)}` : "Firebase Not Linked"}
+                </span>
+                <button type="button" onclick="appActions.openModal('setup')" class="text-cyan-400 font-bold hover:underline">
+                  ⚙ Firebase Config
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTournamentCardHTML(t) {
+      const maxSlots = Number(t.maxSlots || 48);
+      const joinedCount = Number(t.joinedCount || 0);
+      const available = Math.max(0, maxSlots - joinedCount);
+      const fillPct = Math.min(100, Math.round((joinedCount / maxSlots) * 100));
+      const isJoined = state.myRegistrations.some((r) => r.tournamentId === t.id);
+      const isFull = available === 0;
+
+      return `
+        <div onclick="appActions.openTournamentModal('${esc(t.id)}')" class="esports-card hover:border-cyan-400/70 transition rounded-2xl overflow-hidden cursor-pointer group">
+          ${getTournamentBannerHTML(t)}
+          <div class="p-4">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h4 class="font-extrabold text-base text-white group-hover:text-cyan-300 transition">${esc(t.title)}</h4>
+                <p class="text-xs text-zinc-400 mt-1">🗓 ${esc(formatDateTime(t.date, t.time))}</p>
+              </div>
+              ${isJoined ? `<span class="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400 text-cyan-300 text-[10px] font-black uppercase tracking-wider shrink-0">JOINED ✓</span>` : ""}
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 my-3.5 p-2.5 rounded-xl bg-[#08090C] border border-zinc-800/90">
+              <div>
+                <span class="text-[10px] uppercase text-zinc-400 block">Prize Pool</span>
+                <span class="text-sm font-black text-cyan-300">${Number(t.prizePool || 0)} <span class="text-[10px]">COINS</span></span>
+              </div>
+              <div class="border-x border-zinc-800 px-2">
+                <span class="text-[10px] uppercase text-zinc-400 block">Entry Fee</span>
+                <span class="text-sm font-extrabold text-white">${Number(t.entryFee ?? 12)} <span class="text-[10px] text-zinc-400">COINS</span></span>
+              </div>
+              <div class="pl-1">
+                <span class="text-[10px] uppercase text-zinc-400 block">Slots Left</span>
+                <span class="text-sm font-extrabold ${isFull ? "text-red-400" : "text-white"}">${available} <span class="text-[10px] text-zinc-400">/ ${maxSlots}</span></span>
+              </div>
+            </div>
+
+            <div class="mb-3.5">
+              <div class="flex justify-between text-[10px] text-zinc-400 mb-1">
+                <span>Registered: ${joinedCount}/${maxSlots}</span>
+                <span>${fillPct}% Full</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                <div class="h-full bg-gradient-to-r from-cyan-500 to-cyan-300 transition-all duration-300" style="width: ${fillPct}%"></div>
+              </div>
+            </div>
+
+            <button type="button" class="w-full py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider ${
+              isJoined
+                ? "bg-[#181A20] text-cyan-300 border border-cyan-500/50"
+                : isFull
+                ? "bg-zinc-900 text-zinc-500 border border-zinc-800"
+                : "btn-cyan"
+            }">
+              ${isJoined ? "View Match & Room Details →" : isFull ? "Tournament Full — View Roster" : `Join Match (${Number(t.entryFee ?? 12)} Coins) →`}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHomeTab() {
+      const p = state.userProfile || {};
+      const bal = state.wallet?.balance ?? 0;
+
+      const filtered = state.tournaments.filter((t) => {
+        const cat = (t.category || t.mode || "").toLowerCase();
+        if (state.homeCategoryFilter !== "ALL" && cat !== state.homeCategoryFilter.toLowerCase()) return false;
+        const st = (t.status || "upcoming").toLowerCase();
+        return st === "live" || st === "active" || st === "upcoming";
+      });
+
+      const activeList = filtered.filter((t) => ["live", "active"].includes((t.status || "").toLowerCase()));
+      const upcomingList = filtered.filter((t) => (t.status || "upcoming").toLowerCase() === "upcoming");
+
+      const winners = [];
+      Object.values(state.completedResults).forEach((res) => {
+        if (Array.isArray(res.standings)) {
+          res.standings
+            .filter((s) => Number(s.rank) === 1)
+            .forEach((w) => winners.push({ ...w, tournamentName: res.tournamentName || "Official Match" }));
+        }
+      });
+
+      return `
+        <div class="space-y-5 animate-screen">
+          <!-- 1. Player Profile & Coin Balance Hero -->
+          <section class="esports-card-glow rounded-2xl p-4">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-400 to-cyan-700 p-[2px] shrink-0">
+                  <div class="w-full h-full rounded-[10px] bg-[#08090C] flex items-center justify-center font-black text-lg text-cyan-300 overflow-hidden">
+                    ${p.avatarUrl ? `<img src="${esc(p.avatarUrl)}" class="w-full h-full object-cover" onerror="this.style.display='none'"/>` : esc((p.username || "P")[0].toUpperCase())}
+                  </div>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h2 class="font-extrabold text-base text-white truncate">${esc(p.username || "Esports Player")}</h2>
+                    <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 uppercase">${esc(p.status || "active")}</span>
+                  </div>
+                  <button onclick="copyToClipboard('${esc(p.playerId || "")}', 'Player ID')" class="mt-1 flex items-center gap-1.5 text-xs font-mono text-zinc-300 hover:text-cyan-300">
+                    <span>ID: ${esc(p.playerId || "ICB-PENDING")}</span>
+                    <span class="text-cyan-400 text-[10px]">[COPY]</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="text-right shrink-0">
+                <span class="text-[10px] uppercase tracking-wider text-zinc-400 block">Coin Balance</span>
+                <div class="mt-0.5">
+                  <span class="text-2xl font-black text-cyan-300 drop-shadow-[0_0_8px_rgba(0,229,255,0.45)]">${bal}</span>
+                  <span class="text-[10px] font-bold text-cyan-500">COINS</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-4 pt-3 border-t border-cyan-500/20 grid grid-cols-2 gap-2.5">
+              <button onclick="appActions.notifyDisabledPayments('Add Coins (EasyPaisa / JazzCash)')" class="px-3 py-2 rounded-xl bg-[#08090C] border border-zinc-800 text-zinc-400 text-xs font-bold flex items-center justify-center gap-1.5">
+                <span>🔒 Add Coins (Disabled)</span>
+              </button>
+              <button onclick="appActions.notifyDisabledPayments('Withdraw Coins')" class="px-3 py-2 rounded-xl bg-[#08090C] border border-zinc-800 text-zinc-400 text-xs font-bold flex items-center justify-center gap-1.5">
+                <span>🔒 Withdraw (Disabled)</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- 2. Real-Time Announcements from Admin Dashboard -->
+          ${state.announcements.length > 0 ? `
+            <section class="space-y-2">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-400">📢 Arena Announcements</h3>
+              ${state.announcements.slice(0, 3).map((a) => `
+                <div class="p-3 rounded-xl bg-[#111114] border-l-4 border-l-cyan-400 border border-cyan-500/20">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-xs font-bold text-white">${esc(a.title)}</p>
+                    <span class="text-[10px] text-zinc-500 shrink-0">${esc(formatTimestamp(a.createdAt))}</span>
+                  </div>
+                  <p class="text-xs text-zinc-300 mt-1 leading-relaxed">${esc(a.message)}</p>
+                </div>
+              `).join("")}
+            </section>
+          ` : ""}
+
+          <!-- 3. Category Tabs & Tournaments -->
+          <section>
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-black uppercase tracking-wider text-white">🔥 Battle Tournaments</h3>
+              <span class="text-[11px] text-zinc-400">${filtered.length} Open</span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#111114] border border-cyan-500/25 mb-4">
+              ${["ALL", "Solo", "Duo", "Squad"].map((cat) => `
+                <button onclick="appActions.setHomeCategory('${cat}')" class="py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${state.homeCategoryFilter === cat ? "btn-cyan" : "text-zinc-400 hover:text-white"}">
+                  ${cat}
+                </button>
+              `).join("")}
+            </div>
+
+            ${activeList.length > 0 ? `
+              <div class="mb-5 space-y-3">
+                <p class="text-[11px] font-extrabold uppercase tracking-widest text-cyan-300 flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-cyan-400 live-dot"></span>
+                  Active Live Tournaments (${activeList.length})
+                </p>
+                ${activeList.map(renderTournamentCardHTML).join("")}
+              </div>
+            ` : ""}
+
+            <div class="space-y-3">
+              <p class="text-[11px] font-extrabold uppercase tracking-widest text-zinc-400">
+                Upcoming Tournaments (${upcomingList.length})
+              </p>
+              ${upcomingList.length === 0 ? `
+                <div class="esports-card rounded-2xl p-6 text-center">
+                  <p class="text-sm font-bold text-zinc-200">No Upcoming Tournaments Found</p>
+                  <p class="text-xs text-zinc-400 mt-1">New Solo, Duo & Squad matches are scheduled regularly by IC BATTLE ZONE admins.</p>
+                </div>
+              ` : upcomingList.map(renderTournamentCardHTML).join("")}
+            </div>
+          </section>
+
+          <!-- 4. Recent Winners -->
+          <section class="esports-card rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-400">🏆 Recent Champions</h3>
+              <button onclick="appActions.navigate('results')" class="text-[11px] text-cyan-300 hover:underline">All Results →</button>
+            </div>
+            ${winners.length === 0 ? `
+              <p class="text-xs text-zinc-400">Official tournament champions appear here once match results are published.</p>
+            ` : `
+              <div class="space-y-2">
+                ${winners.slice(0, 5).map((w) => `
+                  <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#08090C] border border-cyan-500/20">
+                    <div class="flex items-center gap-2.5">
+                      <span class="w-6 h-6 rounded-full bg-cyan-400/20 text-cyan-300 border border-cyan-400/50 text-xs font-black flex items-center justify-center">#1</span>
+                      <div>
+                        <p class="text-xs font-bold text-white">${esc(w.username)}</p>
+                        <p class="text-[10px] text-zinc-400">${esc(w.tournamentName)}</p>
+                      </div>
+                    </div>
+                    <div class="text-right">
+                      <span class="text-xs font-extrabold text-cyan-300">+${Number(w.prizeWon || 0)} COINS</span>
+                      <span class="block text-[10px] text-zinc-400">${Number(w.kills || 0)} Kills</span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </section>
+
+          <!-- 5. Recent Activity -->
+          <section class="esports-card rounded-2xl p-4">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-zinc-300 mb-3">⚡ Recent Activity</h3>
+            ${state.transactions.length === 0 ? `
+              <p class="text-xs text-zinc-400">No tournament entries or coin rewards recorded yet.</p>
+            ` : `
+              <div class="space-y-2">
+                ${state.transactions.slice(0, 4).map((tx) => `
+                  <div class="flex items-center justify-between text-xs py-1.5 border-b border-zinc-800/80 last:border-0">
+                    <div>
+                      <p class="font-semibold text-zinc-200">${esc(tx.description)}</p>
+                      <p class="text-[10px] text-zinc-500">${esc(formatTimestamp(tx.createdAt))}</p>
+                    </div>
+                    <span class="font-mono font-bold ${Number(tx.amount) >= 0 ? "text-cyan-400" : "text-zinc-300"}">
+                      ${Number(tx.amount) >= 0 ? `+${tx.amount}` : tx.amount} COINS
+                    </span>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </section>
+        </div>
+      `;
+    }
+
+    function renderMyMatchesTab() {
+      const joinedIds = state.myRegistrations.map((r) => r.tournamentId);
+      const list = state.tournaments.filter((t) => {
+        if (!joinedIds.includes(t.id)) return false;
+        const st = (t.status || "upcoming").toLowerCase();
+        if (state.matchesFilter === "live") return st === "live" || st === "active";
+        return st === state.matchesFilter;
+      });
+
+      return `
+        <div class="space-y-4 animate-screen">
+          <div>
+            <h2 class="text-lg font-black text-white">🎯 My Matches</h2>
+            <p class="text-xs text-zinc-400">Private Room ID & Password unlock automatically before match start.</p>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#111114] border border-cyan-500/25">
+            ${[
+              { id: "upcoming", label: "Upcoming" },
+              { id: "live", label: "Active / Live" },
+              { id: "completed", label: "Completed" }
+            ].map((tab) => `
+              <button onclick="appActions.setMatchesFilter('${tab.id}')" class="py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${state.matchesFilter === tab.id ? "btn-cyan" : "text-zinc-400 hover:text-white"}">
+                ${tab.label}
+              </button>
+            `).join("")}
+          </div>
+
+          ${list.length === 0 ? `
+            <div class="esports-card rounded-2xl p-8 text-center">
+              <p class="text-sm font-bold text-white">No ${esc(state.matchesFilter)} matches</p>
+              <p class="text-xs text-zinc-400 mt-1">Tournaments you join will appear here with private lobby credentials.</p>
+            </div>
+          ` : `
+            <div class="space-y-3">
+              ${list.map((t) => {
+                const room = state.roomCredentials[t.id];
+                const isReady = room && room.published && room.roomId;
+
+                return `
+                  <div class="esports-card rounded-2xl p-4 space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                          ${esc(t.category || t.mode)} • ${esc(t.map)}
+                        </span>
+                        <h3 class="text-base font-extrabold text-white mt-1.5">${esc(t.title)}</h3>
+                        <p class="text-xs text-zinc-400 mt-0.5">🗓 ${esc(formatDateTime(t.date, t.time))}</p>
+                      </div>
+                      <button onclick="appActions.openTournamentModal('${esc(t.id)}')" class="px-2.5 py-1.5 rounded-lg bg-[#08090C] border border-cyan-500/30 text-[11px] font-bold text-cyan-300">
+                        Details
+                      </button>
+                    </div>
+
+                    <div class="p-3 rounded-xl bg-[#08090C] border border-cyan-500/30">
+                      ${isReady ? `
+                        <div class="space-y-2.5">
+                          <div class="flex items-center justify-between">
+                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-cyan-400">🔑 Custom Room Credentials</span>
+                            <span class="text-[10px] text-emerald-400 font-bold">READY TO JOIN</span>
+                          </div>
+                          <div class="grid grid-cols-2 gap-2">
+                            <div class="p-2.5 rounded-lg bg-[#111114] border border-zinc-800 flex items-center justify-between">
+                              <div>
+                                <span class="text-[9px] uppercase text-zinc-400 block">Room ID</span>
+                                <span class="text-xs font-mono font-black text-white">${esc(room.roomId)}</span>
+                              </div>
+                              <button onclick="copyToClipboard('${esc(room.roomId)}', 'Room ID')" class="px-2 py-1 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">COPY</button>
+                            </div>
+                            <div class="p-2.5 rounded-lg bg-[#111114] border border-zinc-800 flex items-center justify-between">
+                              <div>
+                                <span class="text-[9px] uppercase text-zinc-400 block">Password</span>
+                                <span class="text-xs font-mono font-black text-cyan-300">${esc(room.roomPassword || "NONE")}</span>
+                              </div>
+                              <button onclick="copyToClipboard('${esc(room.roomPassword || "")}', 'Room Password')" class="px-2 py-1 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">COPY</button>
+                            </div>
+                          </div>
+                        </div>
+                      ` : `
+                        <p class="text-xs text-zinc-400">🔒 Room ID & Password will appear here 10–15 minutes before match start.</p>
+                      `}
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderResultsTab() {
+      const resultsList = Object.values(state.completedResults).sort(
+        (a, b) => (b.publishedAt?.seconds || 0) - (a.publishedAt?.seconds || 0)
+      );
+
+      return `
+        <div class="space-y-4 animate-screen">
+          <div>
+            <h2 class="text-lg font-black text-white">🏅 Official Match Results</h2>
+            <p class="text-xs text-zinc-400">Verified standings, kills, placement points, and prize payouts.</p>
+          </div>
+
+          ${resultsList.length === 0 ? `
+            <div class="esports-card rounded-2xl p-8 text-center">
+              <p class="text-sm font-bold text-white">No Results Published Yet</p>
+              <p class="text-xs text-zinc-400 mt-1">Completed match scoreboards appear here once verified by admins.</p>
+            </div>
+          ` : `
+            <div class="space-y-3">
+              ${resultsList.map((res) => {
+                const isOpen = state.expandedResultId === res.id;
+                const standings = Array.isArray(res.standings) ? res.standings : [];
+
+                return `
+                  <div class="esports-card rounded-2xl overflow-hidden">
+                    <button onclick="appActions.toggleResultExpand('${esc(res.id)}')" class="w-full p-4 text-left flex items-center justify-between gap-3">
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">OFFICIAL RESULT</span>
+                          ${res.prizeDistributed ? `<span class="text-[10px] font-bold text-emerald-400">PRIZES PAID ✓</span>` : ""}
+                        </div>
+                        <h3 class="text-base font-extrabold text-white mt-1">${esc(res.tournamentName || "Tournament Result")}</h3>
+                        <p class="text-xs text-zinc-400 mt-0.5">Prize Pool: <span class="text-cyan-300 font-bold">${Number(res.totalPrizePool || 0)} Coins</span> • ${standings.length} Ranked</p>
+                      </div>
+                      <span class="text-cyan-400 font-bold text-sm">${isOpen ? "▲" : "▼"}</span>
+                    </button>
+
+                    ${isOpen ? `
+                      <div class="px-4 pb-4 border-t border-zinc-800/90 pt-3 overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[330px]">
+                          <thead>
+                            <tr class="text-[10px] uppercase text-zinc-400 border-b border-zinc-800">
+                              <th class="py-2">Rank</th>
+                              <th class="py-2">Player</th>
+                              <th class="py-2 text-center">Kills</th>
+                              <th class="py-2 text-center">Pts</th>
+                              <th class="py-2 text-right">Prize</th>
+                            </tr>
+                          </thead>
+                          <tbody class="divide-y divide-zinc-800/60 text-xs">
+                            ${standings.map((row) => `
+                              <tr class="${Number(row.rank) <= 3 ? "bg-cyan-500/5" : ""}">
+                                <td class="py-2.5 font-black text-cyan-300">#${Number(row.rank)}</td>
+                                <td class="py-2.5">
+                                  <p class="font-bold text-white">${esc(row.username)}</p>
+                                  <p class="text-[10px] font-mono text-zinc-500">${esc(row.playerId)}</p>
+                                </td>
+                                <td class="py-2.5 text-center text-zinc-200">${Number(row.kills || 0)}</td>
+                                <td class="py-2.5 text-center font-extrabold text-white">${Number(row.totalPoints || 0)}</td>
+                                <td class="py-2.5 text-right font-extrabold text-cyan-300">${Number(row.prizeWon || 0) > 0 ? `+${row.prizeWon}` : "-"}</td>
+                              </tr>
+                            `).join("")}
+                          </tbody>
+                        </table>
+                      </div>
+                    ` : ""}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderLeaderboardTab() {
+      const users = state.leaderboardUsers;
+      const myUid = state.authUser?.uid;
+
+      return `
+        <div class="space-y-4 animate-screen">
+          <div>
+            <h2 class="text-lg font-black text-white">🏆 Global Arena Leaderboard</h2>
+            <p class="text-xs text-zinc-400">Live rankings updated from official match results.</p>
+          </div>
+
+          ${users.length > 0 ? `
+            <div class="grid grid-cols-3 gap-2 pt-2">
+              ${[1, 0, 2].map((idx) => {
+                const pl = users[idx];
+                if (!pl) return `<div></div>`;
+                const rank = idx + 1;
+                const isFirst = rank === 1;
+                return `
+                  <div class="rounded-2xl p-3 text-center flex flex-col items-center justify-between ${isFirst ? "esports-card-glow -mt-2 border-cyan-400" : "esports-card mt-2"}">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${isFirst ? "bg-cyan-400 text-black" : "bg-zinc-800 text-cyan-300"}">#${rank}</span>
+                    <div class="w-10 h-10 rounded-full bg-[#08090C] border border-cyan-500/40 flex items-center justify-center font-black text-sm text-cyan-300 my-2">
+                      ${esc((pl.username || "P")[0].toUpperCase())}
+                    </div>
+                    <p class="text-xs font-extrabold text-white truncate w-full">${esc(pl.username)}</p>
+                    <p class="text-[10px] font-mono text-zinc-400">${esc(pl.playerId)}</p>
+                    <div class="mt-2 pt-1.5 border-t border-zinc-800 w-full">
+                      <span class="text-xs font-black text-cyan-300">${Number(pl.totalPoints || 0)} PTS</span>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : ""}
+
+          <div class="esports-card rounded-2xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse min-w-[360px]">
+                <thead>
+                  <tr class="bg-[#08090C] text-[10px] uppercase tracking-wider text-zinc-400 border-b border-cyan-500/20">
+                    <th class="py-3 px-3">Rank</th>
+                    <th class="py-3 px-2">Player</th>
+                    <th class="py-3 px-2 text-center">Matches</th>
+                    <th class="py-3 px-2 text-center">Wins</th>
+                    <th class="py-3 px-2 text-center">Kills</th>
+                    <th class="py-3 px-3 text-right">Points</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-800/70 text-xs">
+                  ${users.map((pl, idx) => {
+                    const isMe = pl.uid === myUid;
+                    return `
+                      <tr class="${isMe ? "bg-cyan-950/35" : "hover:bg-zinc-900/40"}">
+                        <td class="py-3 px-3 font-black text-cyan-400">#${idx + 1}</td>
+                        <td class="py-3 px-2">
+                          <p class="font-bold text-white">
+                            ${esc(pl.username)}
+                            ${isMe ? `<span class="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-cyan-400 text-black font-black">YOU</span>` : ""}
+                          </p>
+                          <p class="text-[10px] font-mono text-zinc-500">${esc(pl.playerId)}</p>
+                        </td>
+                        <td class="py-3 px-2 text-center text-zinc-300">${Number(pl.matchesPlayed || 0)}</td>
+                        <td class="py-3 px-2 text-center font-bold text-white">${Number(pl.totalWins || 0)}</td>
+                        <td class="py-3 px-2 text-center text-zinc-300">${Number(pl.totalKills || 0)}</td>
+                        <td class="py-3 px-3 text-right font-black text-cyan-300">${Number(pl.totalPoints || 0)}</td>
+                      </tr>
+                    `;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderProfileTab() {
+      const p = state.userProfile || {};
+      const bal = state.wallet?.balance ?? 0;
+
+      return `
+        <div class="space-y-4 animate-screen">
+          <div class="esports-card-glow rounded-2xl p-5">
+            <div class="flex items-center gap-4">
+              <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-cyan-700 p-[2px] shrink-0">
+                <div class="w-full h-full rounded-[14px] bg-[#08090C] flex items-center justify-center font-black text-2xl text-cyan-300 overflow-hidden">
+                  ${p.avatarUrl ? `<img src="${esc(p.avatarUrl)}" class="w-full h-full object-cover" onerror="this.style.display='none'"/>` : esc((p.username || "P")[0].toUpperCase())}
+                </div>
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-lg font-black text-white truncate">${esc(p.username || "Player")}</h2>
+                  ${state.isAdmin ? `<span class="px-2 py-0.5 text-[10px] font-black rounded bg-cyan-400 text-black">ADMIN</span>` : ""}
+                </div>
+                <p class="text-xs font-mono text-cyan-300 mt-0.5">Player ID: ${esc(p.playerId || "---")}</p>
+                <p class="text-xs font-mono text-zinc-400">Free Fire UID: ${esc(p.freeFireUid || "---")}</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-4 gap-2 mt-5 pt-4 border-t border-cyan-500/20 text-center">
+              <div class="p-2 rounded-xl bg-[#08090C]">
+                <span class="text-base font-black text-white block">${Number(p.matchesPlayed || 0)}</span>
+                <span class="text-[10px] text-zinc-400 uppercase">Matches</span>
+              </div>
+              <div class="p-2 rounded-xl bg-[#08090C]">
+                <span class="text-base font-black text-cyan-300 block">${Number(p.totalWins || 0)}</span>
+                <span class="text-[10px] text-zinc-400 uppercase">Wins</span>
+              </div>
+              <div class="p-2 rounded-xl bg-[#08090C]">
+                <span class="text-base font-black text-white block">${Number(p.totalKills || 0)}</span>
+                <span class="text-[10px] text-zinc-400 uppercase">Kills</span>
+              </div>
+              <div class="p-2 rounded-xl bg-[#08090C]">
+                <span class="text-base font-black text-cyan-300 block">${bal}</span>
+                <span class="text-[10px] text-zinc-400 uppercase">Coins</span>
+              </div>
+            </div>
+
+            <div class="mt-3 text-[11px] text-zinc-500 flex items-center justify-between">
+              <span>${esc(state.authUser?.email || "")}</span>
+              <span>Joined: ${esc(formatTimestamp(p.createdAt))}</span>
+            </div>
+          </div>
+
+          <div class="esports-card rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Player Profile Settings</h3>
+              ${!state.editingProfile ? `<button onclick="appActions.toggleEditProfile(true)" class="text-xs font-bold text-cyan-400 hover:underline">✎ Edit Profile</button>` : ""}
+            </div>
+
+            ${state.editingProfile ? `
+              <form onsubmit="appActions.saveProfile(event)" class="space-y-3">
+                <div>
+                  <label class="block text-[11px] text-zinc-400 mb-1">Esports Username</label>
+                  <input type="text" name="username" required value="${esc(p.username || "")}" class="esports-input w-full px-3 py-2 rounded-xl text-sm"/>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-zinc-400 mb-1">Free Fire UID</label>
+                  <input type="text" name="freeFireUid" required pattern="[0-9]+" value="${esc(p.freeFireUid || "")}" class="esports-input w-full px-3 py-2 rounded-xl text-sm font-mono"/>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-zinc-400 mb-1">Avatar Image URL (Optional)</label>
+                  <input type="url" name="avatarUrl" value="${esc(p.avatarUrl || "")}" placeholder="https://..." class="esports-input w-full px-3 py-2 rounded-xl text-sm"/>
+                </div>
+                <div class="flex gap-2">
+                  <button type="submit" class="flex-1 btn-cyan py-2.5 rounded-xl text-xs uppercase">Save Changes</button>
+                  <button type="button" onclick="appActions.toggleEditProfile(false)" class="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-300">Cancel</button>
+                </div>
+              </form>
+            ` : `
+              <p class="text-xs text-zinc-400">Keep your Free Fire UID updated so match admins can verify your scoreboard placement.</p>
+            `}
+          </div>
+
+          <div class="esports-card rounded-2xl divide-y divide-zinc-800/80 overflow-hidden">
+            ${state.isAdmin ? `
+              <button onclick="appActions.navigate('admin')" class="w-full p-4 flex items-center justify-between text-left bg-cyan-950/35 hover:bg-cyan-950/55 transition">
+                <div>
+                  <p class="text-xs font-extrabold text-cyan-300">🛡️ Admin Control Dashboard</p>
+                  <p class="text-[11px] text-zinc-400">Manage tournaments, registrations, results, leaderboard & players</p>
+                </div>
+                <span class="text-cyan-400">→</span>
+              </button>
+            ` : ""}
+
+            <button onclick="appActions.navigate('wallet')" class="w-full p-4 flex items-center justify-between text-left hover:bg-zinc-900/40 transition">
+              <div>
+                <p class="text-xs font-bold text-white">💰 Coin Wallet & Ledger</p>
+                <p class="text-[11px] text-zinc-400">View entry deductions & prize coin rewards</p>
+              </div>
+              <span class="text-zinc-500">→</span>
+            </button>
+
+            <button onclick="appActions.navigate('contact')" class="w-full p-4 flex items-center justify-between text-left hover:bg-zinc-900/40 transition">
+              <div>
+                <p class="text-xs font-bold text-white">💬 Contact Us & Support</p>
+                <p class="text-[11px] text-zinc-400">WhatsApp support & report a match issue</p>
+              </div>
+              <span class="text-zinc-500">→</span>
+            </button>
+
+            <button onclick="appActions.openModal('setup')" class="w-full p-4 flex items-center justify-between text-left hover:bg-zinc-900/40 transition">
+              <div>
+                <p class="text-xs font-bold text-white">⚙️ Firebase & Security Rules</p>
+                <p class="text-[11px] text-zinc-400">Backend config & admin setup guide</p>
+              </div>
+              <span class="text-zinc-500">→</span>
+            </button>
+
+            <button onclick="appActions.logout()" class="w-full p-4 flex items-center justify-between text-left text-red-400 hover:bg-red-950/20 transition">
+              <span class="text-xs font-extrabold">🚪 Sign Out Securely</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWalletTab() {
+      const bal = state.wallet?.balance ?? 0;
+
+      return `
+        <div class="space-y-4 animate-screen">
+          <div>
+            <h2 class="text-lg font-black text-white">💰 Esports Coin Wallet</h2>
+            <p class="text-xs text-zinc-400">Tamper-proof server-validated coin balance & history.</p>
+          </div>
+
+          <div class="esports-card-glow rounded-2xl p-5 tex
+          // 8. MODALS & DRAWERS RENDERER
+    // ========================================================================
+    function renderModals() {
+      const modalRoot = document.getElementById("modal-root");
+      if (!modalRoot) return;
+
+      if (!state.activeModal) {
+        modalRoot.innerHTML = "";
+        return;
+      }
+
+      if (state.activeModal === "tournament") {
+        const t = state.tournaments.find((x) => x.id === state.selectedTournamentId);
+        if (!t) {
+          modalRoot.innerHTML = "";
+          return;
+        }
+
+        const entryFee = Number(t.entryFee ?? 12);
+        const maxSlots = Number(t.maxSlots ?? 48);
+        const joinedCount = Number(t.joinedCount ?? 0);
+        const available = Math.max(0, maxSlots - joinedCount);
+        const isRegistered = state.myRegistrations.some((r) => r.tournamentId === t.id);
+        const isUpcoming = (t.status || "upcoming").toLowerCase() === "upcoming";
+
+        modalRoot.innerHTML = `
+          <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="bg-[#0B0C0F] border border-cyan-500/45 rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-[0_0_40px_rgba(0,229,255,0.22)]">
+              <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-[#111114]">
+                <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-400">Tournament Details</span>
+                <button onclick="appActions.closeModal()" class="px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-300 hover:text-white text-xs font-bold">✕</button>
+              </div>
+
+              <div class="overflow-y-auto flex-1">
+                ${getTournamentBannerHTML(t)}
+                <div class="p-4 sm:p-5 space-y-4">
+                  <div>
+                    <h2 class="text-lg sm:text-xl font-black text-white">${esc(t.title)}</h2>
+                    <p class="text-xs text-zinc-400 mt-1">🗓 ${esc(formatDateTime(t.date, t.time))}</p>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#111114] border border-cyan-500/25">
+                    <div>
+                      <span class="text-[10px] text-zinc-400 uppercase block">Prize Pool</span>
+                      <span class="text-base font-black text-cyan-300">${Number(t.prizePool || 0)} Coins</span>
+                    </div>
+                    <div class="border-x border-zinc-800 px-2">
+                      <span class="text-[10px] text-zinc-400 uppercase block">Entry Fee</span>
+                      <span class="text-base font-extrabold text-white">${entryFee} Coins</span>
+                    </div>
+                    <div class="pl-1">
+                      <span class="text-[10px] text-zinc-400 uppercase block">Available</span>
+                      <span class="text-base font-extrabold text-white">${available}/${maxSlots}</span>
+                    </div>
+                  </div>
+
+                  <div class="p-3.5 rounded-xl bg-[#111114] border border-zinc-800">
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-400 mb-1.5">Official Match Rules</h3>
+                    <p class="text-xs text-zinc-300 whitespace-pre-line leading-relaxed">${esc(t.rules || "1. Standard Free Fire Battle Royale rules apply.\n2. Emulators, hacks, or teaming will result in permanent ban.\n3. Join custom room 10 mins before start time.")}</p>
+                  </div>
+
+                  <div>
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-white mb-2">
+                      Registered Participants (${state.modalParticipants.length}/${maxSlots})
+                    </h3>
+                    ${state.modalParticipants.length === 0 ? `
+                      <div class="p-4 rounded-xl bg-[#111114] border border-zinc-800 text-center text-xs text-zinc-400">
+                        No players registered yet. Claim Slot #1 now!
+                      </div>
+                    ` : `
+                      <div class="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                        ${state.modalParticipants.map((p, idx) => `
+                          <div class="px-3 py-2 rounded-lg border flex items-center justify-between text-xs ${p.uid === state.authUser?.uid ? "bg-cyan-950/35 border-cyan-400/60" : "bg-[#111114] border-zinc-800"}">
+                            <div>
+                              <span class="text-[10px] font-mono text-cyan-400 mr-2">#${idx + 1}</span>
+                              <span class="font-bold text-white">${esc(p.username)}</span>
+                            </div>
+                            <span class="text-[10px] font-mono text-zinc-400">FF UID: ${esc(p.freeFireUid)}</span>
+                          </div>
+                        `).join("")}
+                      </div>
+                    `}
+                  </div>
+                </div>
+              </div>
+
+              <div class="p-4 bg-[#111114] border-t border-cyan-500/30">
+                ${isRegistered ? `
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between text-xs text-cyan-300 bg-cyan-950/40 border border-cyan-500/40 px-3 py-2 rounded-xl">
+                      <span class="font-bold">✓ You are registered in this match</span>
+                      <span class="font-mono text-[11px]">Slot Confirmed</span>
+                    </div>
+                    ${isUpcoming ? `
+                      <button id="btn-cancel-tournament" onclick="appActions.cancelRegistration('${esc(t.id)}')" class="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-700 hover:border-red-500/60 text-zinc-300 hover:text-red-200 text-xs font-bold transition">
+                        Cancel Registration (Refund ${entryFee} Coins)
+                      </button>
+                    ` : ""}
+                  </div>
+                ` : `
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+                      <span>Your Wallet Balance:</span>
+                      <span class="font-bold text-cyan-300">${state.wallet?.balance ?? 0} Coins</span>
+                    </div>
+                    <button id="btn-join-tournament" onclick="appActions.joinTournament('${esc(t.id)}')" ${!isUpcoming || available <= 0 ? "disabled" : ""} class="w-full btn-cyan py-3 rounded-xl text-xs uppercase tracking-wider">
+                      ${!isUpcoming ? "Registration Closed" : available <= 0 ? "Tournament Full" : `Confirm & Join (${entryFee} Coins)`}
+                    </button>
+                  </div>
+                `}
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (state.activeModal === "notifications") {
+        modalRoot.innerHTML = `
+          <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end">
+            <div class="w-full max-w-md bg-[#0B0C0F] border-l border-cyan-500/45 h-full flex flex-col">
+              <div class="p-4 border-b border-zinc-800 flex items-center justify-between bg-[#111114]">
+                <h3 class="text-sm font-black uppercase tracking-wider text-white">🔔 Notifications (${state.notifications.length})</h3>
+                <button onclick="appActions.closeModal()" class="px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-300 text-xs font-bold">✕</button>
+              </div>
+              <div class="flex-1 overflow-y-auto p-4 space-y-2.5">
+                ${state.notifications.length === 0 ? `
+                  <p class="text-xs text-zinc-400 text-center py-10">No notifications yet.</p>
+                ` : state.notifications.map((n) => `
+                  <div onclick="appActions.markNotifRead('${esc(n.id)}', '${esc(n.uid)}')" class="p-3.5 rounded-xl border cursor-pointer transition ${n.read ? "bg-[#111114]/60 border-zinc-800" : "bg-[#111114] border-cyan-500/50 shadow-[0_0_12px_rgba(0,229,255,0.12)]"}">
+                    <div class="flex items-start justify-between gap-2">
+                      <p class="text-xs font-extrabold text-white">${esc(n.title)}</p>
+                      <span class="text-[10px] text-zinc-500 shrink-0">${esc(formatTimestamp(n.createdAt))}</span>
+                    </div>
+                    <p class="text-xs text-zinc-300 mt-1 leading-relaxed">${esc(n.message)}</p>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (state.activeModal === "setup") {
+        const cfg = state.fbConfig || DEFAULT_FIREBASE_CONFIG;
+        modalRoot.innerHTML = `
+          <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+            <div class="bg-[#0B0C0F] border border-cyan-500/50 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-[0_0_40px_rgba(0,229,255,0.25)]">
+              <div class="px-4 py-3.5 bg-[#111114] border-b border-zinc-800 flex items-center justify-between">
+                <h3 class="text-xs sm:text-sm font-black uppercase tracking-wider text-white">⚙️ Firebase Backend & Security Setup</h3>
+                <button onclick="appActions.closeModal()" class="px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-300 text-xs font-bold">✕</button>
+              </div>
+
+              <div class="grid grid-cols-3 gap-1 p-2 bg-[#08090C] border-b border-zinc-800">
+                ${[
+                  { id: "config", label: "1. Connect Project" },
+                  { id: "rules", label: "2. Security Rules" },
+                  { id: "pwa", label: "3. Admin & PWA" }
+                ].map((t) => `
+                  <button onclick="appActions.setSetupTab('${t.id}')" class="py-2 rounded-lg text-[11px] font-extrabold uppercase transition ${state.setupTab === t.id ? "btn-cyan" : "text-zinc-400 hover:text-white"}">
+                    ${t.label}
+                  </button>
+                `).join("")}
+              </div>
+
+              <div class="p-4 overflow-y-auto flex-1 space-y-4 text-xs">
+                ${state.setupTab === "config" ? `
+                  <div class="p-3 rounded-xl bg-[#111114] border border-cyan-500/30 space-y-2">
+                    <p class="font-bold text-cyan-300">Quick Paste from Firebase Console (Project Settings → Web App):</p>
+                    <textarea id="fb-raw-snippet" rows="3" placeholder='Paste firebaseConfig = { apiKey: "...", projectId: "..." } here...' class="esports-input w-full p-2.5 rounded-lg text-[11px] font-mono"></textarea>
+                    <button type="button" onclick="appActions.parseFirebaseSnippet()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400 text-cyan-300 font-bold text-[11px]">Auto-Fill Fields</button>
+                  </div>
+
+                  <form onsubmit="appActions.saveFirebaseConfigForm(event)" class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      ${["apiKey", "authDomain", "projectId", "storageBucket", "messagingSenderId", "appId"].map((f) => `
+                        <div>
+                          <label class="block text-[10px] font-mono uppercase text-zinc-400 mb-1">${f}</label>
+                          <input type="text" name="${f}" value="${esc(cfg[f] || "")}" class="esports-input w-full px-3 py-2 rounded-lg text-xs font-mono"/>
+                        </div>
+                      `).join("")}
+                    </div>
+                    <button type="submit" class="w-full btn-cyan py-3 rounded-xl text-xs uppercase tracking-wider">Save & Connect Live Firebase</button>
+                  </form>
+                ` : state.setupTab === "rules" ? `
+                  <div class="space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <p class="text-zinc-300 font-bold">Deploy in Firebase Console → Firestore → Rules:</p>
+                      <button onclick="copyToClipboard(document.getElementById('rules-code').textContent, 'Firestore Security Rules')" class="btn-cyan px-3 py-1.5 rounded-lg text-[11px] shrink-0">Copy Rules</button>
+                    </div>
+                    <pre id="rules-code" class="p-3 rounded-xl bg-[#050505] border border-cyan-500/30 text-[11px] font-mono text-cyan-200 overflow-x-auto max-h-72">${esc(FIRESTORE_SECURITY_RULES)}</pre>
+                  </div>
+                ` : `
+                  <div class="space-y-4">
+                    <div class="p-3.5 rounded-xl bg-[#111114] border border-cyan-500/40 space-y-2">
+                      <h4 class="font-extrabold text-cyan-300 uppercase">How to Activate Admin Access</h4>
+                      <ol class="list-decimal list-inside space-y-1 text-zinc-300">
+                        <li>Register a normal player account in IC BATTLE ZONE.</li>
+                        <li>Copy your Firebase Auth UID: <span class="font-mono text-cyan-300 select-all">${esc(state.authUser?.uid || "(Sign in first)")}</span></li>
+                        <li>Open <strong>Firebase Console → Firestore Database</strong>, create collection <code class="text-cyan-300">admins</code>, add document with <strong>Document ID = Your UID</strong> and field <code class="text-cyan-300">role: "superadmin"</code>.</li>
+                        <li>Reload the page — the glowing <strong>ADMIN</strong> shield button will unlock!</li>
+                      </ol>
+                      ${state.authUser?.uid ? `<button onclick="copyToClipboard('${esc(state.authUser.uid)}', 'Your Firebase UID')" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400 text-cyan-300 font-bold text-[11px]">Copy My UID</button>` : ""}
+                    </div>
+
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between">
+                        <span class="font-bold text-white">PWA Service Worker (sw.js)</span>
+                        <button onclick="copyToClipboard(document.getElementById('sw-code').textContent, 'sw.js')" class="px-2.5 py-1 rounded bg-zinc-900 border border-cyan-500/30 text-cyan-300 text-[11px]">Copy sw.js</button>
+                      </div>
+                      <pre id="sw-code" class="p-3 rounded-xl bg-[#050505] border border-zinc-800 text-[11px] font-mono text-zinc-300 overflow-x-auto">${esc(PWA_SW_JS)}</pre>
+                    </div>
+                  </div>
+                `}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // ========================================================================
+        // 9. MASTER APPLICATION RENDERER
+    // ========================================================================
+    function renderApp() {
+      const root = document.getElementById("app");
+      if (!root) return;
+
+      if (state.authLoading) {
+        return;
+      }
+
+      if (!state.authUser) {
+        root.innerHTML = renderAuthScreen();
+        renderModals();
+        return;
+      }
+
+      const unreadNotifs = state.notifications.filter((n) => !n.read).length;
+      const suspended = state.userProfile?.status === "suspended";
+
+      let mainContent = "";
+      if (state.activeTab === "home") mainContent = renderHomeTab();
+      else if (state.activeTab === "matches") mainContent = renderMyMatchesTab();
+      else if (state.activeTab === "results") mainContent = renderResultsTab();
+      else if (state.activeTab === "leaderboard") mainContent = renderLeaderboardTab();
+      else if (state.activeTab === "profile") mainContent = renderProfileTab();
+      else if (state.activeTab === "wallet") mainContent = renderWalletTab();
+      else if (state.activeTab === "contact") mainContent = renderContactTab();
+      else if (state.activeTab === "admin" && state.isAdmin) mainContent = renderAdminTab();
+      else mainContent = renderHomeTab();
+
+      root.innerHTML = `
+        <div class="min-h-screen bg-[#050505] text-white pb-24">
+          <!-- FIXED TOP HEADER -->
+          <header class="sticky top-0 z-40 bg-[#050505]/95 backdrop-blur-md border-b border-cyan-500/25 px-3 sm:px-6 py-2.5">
+            <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+              <button onclick="appActions.navigate('home')" class="flex items-center gap-2.5 text-left group">
+                ${getBrandEmblemSVG(34)}
+                <div>
+                  <span class="font-black text-sm sm:text-base tracking-wider text-white group-hover:text-cyan-300 transition block leading-tight">
+                    IC BATTLE ZONE
+                  </span>
+                  <span class="text-[9px] font-mono text-cyan-400 tracking-widest uppercase block">
+                    FF ESPORTS ARENA
+                  </span>
+                </div>
+              </button>
+
+              <div class="flex items-center gap-1.5 sm:gap-2">
+                <button onclick="appActions.navigate('wallet')" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#111114] border border-cyan-500/45 hover:border-cyan-400 transition shadow-[0_0_10px_rgba(0,229,255,0.16)]" title="Coin Wallet">
+                  <span class="text-xs font-black text-white">${state.wallet?.balance ?? 0}</span>
+                  <span class="text-[10px] font-bold text-cyan-400">COINS</span>
+                </button>
+
+                <button onclick="appActions.openModal('notifications')" class="relative p-2 rounded-full bg-[#111114] border border-cyan-500/30 hover:border-cyan-400 text-xs transition" title="Notifications">
+                  🔔
+                  ${unreadNotifs > 0 ? `<span class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-cyan-400 text-black text-[10px] font-black flex items-center justify-center shadow-[0_0_8px_#00E5FF]">${unreadNotifs > 9 ? "9+" : unreadNotifs}</span>` : ""}
+                </button>
+
+                <button onclick="appActions.navigate('contact')" class="p-2 rounded-full border text-xs transition ${state.activeTab === "contact" ? "bg-cyan-500/20 border-cyan-400 text-cyan-300" : "bg-[#111114] border-cyan-500/30 text-zinc-300"}" title="Contact Us">
+                  💬
+                </button>
+
+                <button onclick="appActions.openModal('setup')" class="p-2 rounded-full bg-[#111114] border border-cyan-500/30 text-xs hover:border-cyan-400 transition" title="Firebase Config & Security Rules">
+                  ⚙️
+                </button>
+
+                ${state.isAdmin ? `
+                  <button onclick="appActions.navigate('admin')" class="px-2.5 py-1.5 rounded-full border text-xs font-extrabold transition ${state.activeTab === "admin" ? "btn-cyan" : "bg-cyan-950/60 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(0,229,255,0.3)]"}" title="Admin Dashboard">
+                    🛡️ <span class="hidden sm:inline">ADMIN</span>
+                  </button>
+                ` : ""}
+              </div>
+            </div>
+          </header>
+
+          ${suspended ? `
+            <div class="max-w-3xl mx-auto px-4 pt-3">
+              <div class="p-3.5 rounded-xl bg-red-950/80 border border-red-500/60 text-xs text-red-200">
+                <p class="font-bold text-white">⚠️ Account Suspended</p>
+                <p>Your tournament registration privileges are restricted by an administrator. Contact support for review.</p>
+              </div>
+            </div>
+          ` : ""}
+
+          <!-- MAIN CONTENT AREA -->
+          <main class="max-w-3xl mx-auto px-3 sm:px-6 pt-4">
+            ${mainContent}
+          </main>
+
+          <!-- FIXED 5-TAB BOTTOM NAVIGATION BAR -->
+          <nav class="fixed bottom-0 left-0 right-0 z-40 bg-[#08080A]/95 backdrop-blur-lg border-t border-cyan-500/30 px-2 py-1.5">
+            <div class="max-w-3xl mx-auto grid grid-cols-5 gap-1">
+              ${[
+                { id: "home", label: "Home", icon: "🏠" },
+                { id: "matches", label: "My Matches", icon: "🎯" },
+                { id: "results", label: "Results", icon: "🏅" },
+                { id: "leaderboard", label: "Leaderboard", icon: "🏆" },
+                { id: "profile", label: "Profile", icon: "👤" }
+              ].map((item) => {
+                const active = state.activeTab === item.id;
+                return `
+                  <button onclick="appActions.navigate('${item.id}')" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition ${
+                    active
+                      ? "text-cyan-300 bg-cyan-500/15 border border-cyan-500/45 shadow-[0_0_12px_rgba(0,229,255,0.2)]"
+                      : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                  }">
+                    <span class="text-base leading-none">${item.icon}</span>
+                    <span class="text-[10px] font-bold mt-1 tracking-tight">${item.label}</span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </nav>
+        </div>
+      `;
+
+      renderModals();
+    }
+
+    // ========================================================================
+    // 10. BOOTSTRAP APPLICATION ON LOAD
+    // ========================================================================
+    window.copyToClipboard = copyToClipboard;
+    injectDynamicPWAManifest();
+    initFirebaseEngine();
+  </script>
+</body>
+</html>
+```
