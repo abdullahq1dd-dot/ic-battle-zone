@@ -388,9 +388,9 @@ self.addEventListener('fetch', (e) => {
     function loadSavedFirebaseConfig() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY_FB_CONFIG);
-        return raw ? JSON.parse(raw) : { ...DEFAULT_FIREBASE_CONFIG };
+        return raw ? JSON.parse(raw) : { ...firebaseConfig };
       } catch {
-        return { ...DEFAULT_FIREBASE_CONFIG };
+        return { ...firebaseConfig };
       }
     }
 
