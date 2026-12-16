@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>IC BATTLE ZONE — Admin Command</title>
+  <style>
+    :root {
+      --bg: #050505;
+      --card: #111114;
+      --card-2: #17171c;
+      --cyan: #00e5ff;
+      --cyan-dim: rgba(0, 229, 255, 0.16);
+      --text: #ffffff;
+      --muted: #a1a1aa;
+      --border: rgba(0, 229, 255, 0.35);
+      --danger: #ff4d6d;
+      --ok: #22c55e;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100vh;
+      padding-bottom: 84px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(5, 5, 5, 0.94);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .brand {
+      font-weight: 800;
+      font-size: 0.95rem;
+      letter-spacing: 0.06em;
+      color: var(--cyan);
+      text-shadow: 0 0 12px rgba(0, 229, 255, 0.45);
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--text);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .stat-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .stat-val {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--cyan);
+    }
+
+    .stat-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
+
+    input, select, textarea {
+      width: 100%;
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid rgba(0, 229, 255, 0.25);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 0.9rem;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--cyan);
+    }
+
+    .btn {
+      background: var(--cyan);
+      color: #050505;
+      font-weight: 700;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      cursor: pointer;
+      box-shadow: 0 0 14px rgba(0, 229, 255, 0.45);
+    }
+
+    .btn-ghost {
+      background: var(--cyan-dim);
+      color: var(--cyan);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    .btn-danger {
+      background: rgba(255, 77, 109, 0.16);
+      color: var(--danger);
+      border: 1px solid rgba(255, 77, 109, 0.45);
+      font-weight: 600;
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    .list-item {
+      background: var(--card-2);
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      border-radius: 10px;
+      padding: 11px;
+      margin-top: 10px;
+    }
+
+    .muted { color: var(--muted); font-size: 0.82rem; }
+    .pill {
+      display: inline-block;
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--cyan);
+      margin-left: 6px;
+    }
+
+    .banner-msg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      font-size: 0.85rem;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #09090c;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      z-index: 20;
+    }
+
+    .nav-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      padding: 10px 4px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .nav-btn.active {
+      color: var(--cyan);
+      background: rgba(0, 229, 255, 0.08);
+    }
+
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">IC BATTLE ZONE // ADMIN</div>
+    <button id="adminLogoutBtn" class="btn-ghost hidden">Logout</button>
+  </header>
+
+  <main class="container">
+    <div id="statusBanner" class="banner-msg hidden"></div>
+
+    <!-- ADMIN LOGIN GATE -->
+    <section id="adminLoginView" class="card">
+      <div class="card-title">Administrator Sign In</div>
+      <p class="muted">Authorized admins only. Accounts must exist in Firestore <code>admins/{uid}</code>.</p>
+      <form id="adminLoginForm">
+        <label for="adminEmail">Admin Email</label>
+        <input id="adminEmail" type="email" required placeholder="admin@icbattlezone.gg" />
+        <label for="adminPassword">Password</label>
+        <input id="adminPassword" type="password" required placeholder="••••••••" />
+        <div class="row">
+          <button type="submit" class="btn">Verify & Enter Admin</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- PROTECTED ADMIN WORKSPACE -->
+    <div id="adminAppView" class="hidden">
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="stats-grid">
+          <div class="stat-box"><div id="statPlayers" class="stat-val">0</div><div class="stat-label">Registered Players</div></div>
+          <div class="stat-box"><div id="statTournaments" class="stat-val">0</div><div class="stat-label">Total Tournaments</div></div>
+          <div class="stat-box"><div id="statActive" class="stat-val">0</div><div class="stat-label">Active Tournaments</div></div>
+          <div class="stat-box"><div id="statCompleted" class="stat-val">0</div><div class="stat-label">Completed</div></div>
+          <div class="stat-box"><div id="statRegs" class="stat-val">0</div><div class="stat-label">Total Registrations</div></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: TOURNAMENTS -->
+      <section id="tab-tournaments" class="tab-panel hidden">
+        <div class="card">
+          <div id="tournamentFormHeading" class="card-title">Create Tournament</div>
+          <form id="tournamentForm">
+            <input type="hidden" id="editTournamentId" />
+            <label for="tTitle">Tournament Title</label>
+            <input id="tTitle" required placeholder="Bermuda Rush Solo #12" />
+            <label for="tImageUrl">Banner Image URL</label>
+            <input id="tImageUrl" placeholder="https://..." />
+            <label for="tMode">Mode</label>
+            <select id="tMode">
+              <option value="Solo">Solo</option>
+              <option value="Duo">Duo</option>
+              <option value="Squad">Squad</option>
+            </select>
+            <label for="tMap">Map</label>
+            <input id="tMap" value="Bermuda" />
+            <label for="tEntryFee">Entry Fee (Coins)</label>
+            <input id="tEntryFee" type="number" min="0" value="12" required />
+            <label for="tSlots">Total Slots</label>
+            <input id="tSlots" type="number" min="2" value="48" required />
+            <label for="tPrizePool">Prize Pool (Coins)</label>
+            <input id="tPrizePool" type="number" min="0" value="400" required />
+            <label for="tDate">Match Date</label>
+            <input id="tDate" type="date" />
+            <label for="tTime">Start Time</label>
+            <input id="tTime" type="time" />
+            <label for="tStatus">Status</label>
+            <select id="tStatus">
+              <option value="upcoming">upcoming</option>
+              <option value="live">live</option>
+              <option value="completed">completed</option>
+              <option value="draft">draft</option>
+            </select>
+            <label for="tRules">Match Rules</label>
+            <textarea id="tRules" rows="3"></textarea>
+            <label>
+              <input id="tPublished" type="checkbox" style="width:auto;margin-right:6px;" checked />
+              Publish to Players Immediately
+            </label>
+            <div class="row">
+              <button type="submit" class="btn">Save Tournament</button>
+              <button type="button" id="cancelTournamentEditBtn" class="btn-ghost hidden">Cancel Edit</button>
+            </div>
+          </form>
+        </div>
+        <div id="adminTournamentList"></div>
+      </section>
+
+      <!-- TAB 3: PLAYERS -->
+      <section id="tab-players" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">Registered Players & Profiles</div>
+          <input id="playerSearchInput" placeholder="Search by username, ICB-ID, or Free Fire UID..." />
+          <div id="adminPlayerList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MATCHES & RESULTS -->
+      <section id="tab-matches" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">Match Room & Results Publishing</div>
+          <label for="matchTournamentSelect">Select Tournament</label>
+          <select id="matchTournamentSelect"></select>
+
+          <label for="roomIdInput">Room ID</label>
+          <input id="roomIdInput" placeholder="Enter custom room ID" />
+
+          <label for="roomPassInput">Room Password</label>
+          <input id="roomPassInput" placeholder="Enter room password" />
+
+          <label for="roomNoteInput">Schedule / Room Note</label>
+          <input id="roomNoteInput" placeholder="Room opens 10 mins before start" />
+
+          <label>
+            <input id="roomPublishedCheck" type="checkbox" style="width:auto;margin-right:6px;" />
+            Publish Room Credentials to Registered Players
+          </label>
+          <div class="row">
+            <button id="saveRoomBtn" type="button" class="btn">Save Room Info</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Standings, Kills, Points & Prize Coins</div>
+          <p class="muted" id="registeredCountHint">Select a tournament to load registered players.</p>
+          <div id="standingsRows"></div>
+          <div class="row">
+            <button id="addStandingRowBtn" type="button" class="btn-ghost">+ Add Player Row</button>
+            <button id="publishResultsBtn" type="button" class="btn">Publish Results & Pay Prizes</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: ANNOUNCEMENTS -->
+      <section id="tab-announcements" class="tab-panel hidden">
+        <div class="card">
+          <div id="annFormHeading" class="card-title">Post Announcement</div>
+          <form id="announcementForm">
+            <input type="hidden" id="editAnnId" />
+            <label for="annTitle">Title</label>
+            <input id="annTitle" required placeholder="Server Maintenance / Prize Boost" />
+            <label for="annMessage">Message</label>
+            <textarea id="annMessage" rows="3" required></textarea>
+            <label>
+              <input id="annPinned" type="checkbox" style="width:auto;margin-right:6px;" />
+              Pin on Home Dashboard
+            </label>
+            <div class="row">
+              <button type="submit" class="btn">Save Announcement</button>
+              <button type="button" id="cancelAnnEditBtn" class="btn-ghost hidden">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="adminAnnouncementList"></div>
+      </section>
+    </div>
+  </main>
+
+  <nav id="adminBottomNav" class="bottom-nav hidden">
+    <button class="nav-btn active" data-tab="tab-overview">Stats</button>
+    <button class="nav-btn" data-tab="tab-tournaments">Tourneys</button>
+    <button class="nav-btn" data-tab="tab-players">Players</button>
+    <button class="nav-btn" data-tab="tab-matches">Results</button>
+    <button class="nav-btn" data-tab="tab-announcements">News</button>
+  </nav>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+    import {
+      verifyAdminAccess,
+      subscribePlatformStats,
+      subscribeAllTournaments,
+      createTournament,
+      updateTournament,
+      publishTournament,
+      deleteTournament,
+      subscribeAnnouncements,
+      createAnnouncement,
+      updateAnnouncement,
+      deleteAnnouncement,
+      subscribeAllPlayers,
+      filterPlayers,
+      updatePlayerAccountStatus,
+      adminUpdatePlayerProfile,
+      getTournamentRegistrations,
+      saveMatchRoomCredentials,
+      adminPublishResultsAndLeaderboard
+    } from "./admin-backend.js";
+
+    // Replace with your existing IC BATTLE ZONE Firebase config
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let currentAdmin = null;
+    let latestPlayers = [];
+    let latestTournaments = [];
+    let unsubscribers = [];
+
+    const banner = document.getElementById("statusBanner");
+    const showBanner = (msg, isError = false) => {
+      banner.textContent = msg;
+      banner.style.borderColor = isError ? "var(--danger)" : "var(--cyan)";
+      banner.style.color = isError ? "var(--danger)" : "var(--text)";
+      banner.classList.remove("hidden");
+    };
+
+    const cleanupListeners = () => {
+      unsubscribers.forEach((fn) => fn && fn());
+      unsubscribers = [];
+    };
+
+    // Tab switching
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+        document.getElementById(btn.dataset.tab).classList.remove("hidden");
+      });
+    });
+
+    document.getElementById("adminLoginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const email = document.getElementById("adminEmail").value;
+        const pass = document.getElementById("adminPassword").value;
+        const cred = await signInWithEmailAndPassword(auth, email, pass);
+        const check = await verifyAdminAccess(db, cred.user.uid);
+        if (!check.isAdmin) {
+          await signOut(auth);
+          showBanner("Access denied: this account is not an authorized admin.", true);
+        }
+      } catch (err) {
+        showBanner(err.message, true);
+      }
+    });
+
+    document.getElementById("adminLogoutBtn").addEventListener("click", () => signOut(auth));
+
+    onAuthStateChanged(auth, async (user) => {
+      cleanupListeners();
+      if (!user) {
+        currentAdmin = null;
+        document.getElementById("adminLoginView").classList.remove("hidden");
+        document.getElementById("adminAppView").classList.add("hidden");
+        document.getElementById("adminBottomNav").classList.add("hidden");
+        document.getElementById("adminLogoutBtn").classList.add("hidden");
+        return;
+      }
+
+      const check = await verifyAdminAccess(db, user.uid);
+      if (!check.isAdmin) {
+        currentAdmin = null;
+        await signOut(auth);
+        showBanner("Unauthorized admin UID.", true);
+        return;
+      }
+
+      currentAdmin = user;
+      document.getElementById("adminLoginView").classList.add("hidden");
+      document.getElementById("adminAppView").classList.remove("hidden");
+      document.getElementById("adminBottomNav").classList.remove("hidden");
+      document.getElementById("adminLogoutBtn").classList.remove("hidden");
+      showBanner(`Signed in as Admin (${user.email})`);
+
+      unsubscribers.push(
+        subscribePlatformStats(db, (s) => {
+          document.getElementById("statPlayers").textContent = s.totalPlayers;
+          document.getElementById("statTournaments").textContent = s.totalTournaments;
+          document.getElementById("statActive").textContent = s.activeTournaments;
+          document.getElementById("statCompleted").textContent = s.completedTournaments;
+          document.getElementById("statRegs").textContent = s.totalRegistrations;
+        }, (e) => showBanner(e.message, true)),
+
+        subscribeAllTournaments(db, (list) => {
+          latestTournaments = list;
+          renderTournaments(list);
+          renderMatchTournamentSelect(list);
+        }, (e) => showBanner(e.message, true)),
+
+        subscribeAllPlayers(db, (list) => {
+          latestPlayers = list;
+          renderPlayers(filterPlayers(latestPlayers, document.getElementById("playerSearchInput").value));
+        }, (e) => showBanner(e.message, true)),
+
+        subscribeAnnouncements(db, renderAnnouncements, (e) => showBanner(e.message, true))
+      );
+    });
+
+    function renderTournaments(list) {
+      const container = document.getElementById("adminTournamentList");
+      container.innerHTML = list.map((t) => `
+        <div class="list-item">
+          <strong>${t.title}</strong>
+          <span class="pill">${t.mode}</span>
+          <span class="pill">${t.status}</span>
+          <span class="pill">${t.published ? "Published" : "Draft"}</span>
+          <div class="muted" style="margin-top:4px;">
+            Entry: ${t.entryFee} coins • Prize: ${t.prizePool} coins • Slots: ${t.joinedCount || 0}/${t.maxSlots}
+          </div>
+          <div class="row">
+            <button class="btn-ghost" onclick="window.__editTourney('${t.id}')">Edit</button>
+            <button class="btn-ghost" onclick="window.__togglePublish('${t.id}', ${!t.published})">${t.published ? "Unpublish" : "Publish"}</button>
+            <button class="btn-danger" onclick="window.__deleteTourney('${t.id}')">Delete</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    window.__editTourney = (id) => {
+      const t = latestTournaments.find((x) => x.id === id);
+      if (!t) return;
+      document.getElementById("editTournamentId").value = t.id;
+      document.getElementById("tournamentFormHeading").textContent = "Edit Tournament";
+      document.getElementById("tTitle").value = t.title || "";
+      document.getElementById("tImageUrl").value = t.imageUrl || "";
+      document.getElementById("tMode").value = t.mode || "Solo";
+      document.getElementById("tMap").value = t.map || "Bermuda";
+      document.getElementById("tEntryFee").value = t.entryFee ?? 12;
+      document.getElementById("tSlots").value = t.maxSlots ?? 48;
+      document.getElementById("tPrizePool").value = t.prizePool ?? 0;
+      document.getElementById("tDate").value = t.matchDate || "";
+      document.getElementById("tTime").value = t.matchTime || "";
+      document.getElementById("tStatus").value = t.status || "upcoming";
+      document.getElementById("tRules").value = t.rules || "";
+      document.getElementById("tPublished").checked = Boolean(t.published);
+      document.getElementById("cancelTournamentEditBtn").classList.remove("hidden");
+    };
+
+    window.__togglePublish = async (id, pub) => {
+      try {
+        await publishTournament(db, id, pub);
+        showBanner(pub ? "Tournament published." : "Tournament moved to draft.");
+      } catch (e) { showBanner(e.message, true); }
+    };
+
+    window.__deleteTourney = async (id) => {
+      try {
+        await deleteTournament(db, id);
+        showBanner("Tournament deleted.");
+      } catch (e) { showBanner(e.message, true); }
+    };
+
+    const resetTournamentForm = () => {
+      document.getElementById("tournamentForm").reset();
+      document.getElementById("editTournamentId").value = "";
+      document.getElementById("tournamentFormHeading").textContent = "Create Tournament";
+      document.getElementById("cancelTournamentEditBtn").classList.add("hidden");
+    };
+    document.getElementById("cancelTournamentEditBtn").addEventListener("click", resetTournamentForm);
+
+    document.getElementById("tournamentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentAdmin) return;
+      const editId = document.getElementById("editTournamentId").value;
+      const payload = {
+        title: document.getElementById("tTitle").value,
+        imageUrl: document.getElementById("tImageUrl").value,
+        mode: document.getElementById("tMode").value,
+        map: document.getElementById("tMap").value,
+        entryFee: document.getElementById("tEntryFee").value,
+        maxSlots: document.getElementById("tSlots").value,
+        prizePool: document.getElementById("tPrizePool").value,
+        matchDate: document.getElementById("tDate").value,
+        matchTime: document.getElementById("tTime").value,
+        status: document.getElementById("tStatus").value,
+        rules: document.getElementById("tRules").value,
+        published: document.getElementById("tPublished").checked
+      };
+      try {
+        if (editId) {
+          await updateTournament(db, editId, payload);
+          showBanner("Tournament updated.");
+        } else {
+          await createTournament(db, currentAdmin.uid, payload);
+          showBanner("Tournament created.");
+        }
+        resetTournamentForm();
+      } catch (err) { showBanner(err.message, true); }
+    });
+
+    function renderPlayers(players) {
+      document.getElementById("adminPlayerList").innerHTML = players.map((p) => `
+        <div class="list-item">
+          <strong>${p.username || "Player"}</strong> <span class="pill">${p.playerId || p.id}</span> <span class="pill">${p.status || "active"}</span>
+          <div class="muted" style="margin-top:4px;">
+            FF UID: ${p.ffUid || "-"} • Wins: ${p.totalWins || 0} • Kills: ${p.totalKills || 0} • Pts: ${p.totalPoints || 0}
+          </div>
+          <div class="row">
+            <button class="btn-ghost" onclick="window.__setStatus('${p.uid || p.id}', 'active')">Active</button>
+            <button class="btn-danger" onclick="window.__setStatus('${p.uid || p.id}', 'suspended')">Suspend</button>
+            <button class="btn-ghost" onclick="window.__editPlayerStats('${p.uid || p.id}')">Edit Profile/Stats</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("playerSearchInput").addEventListener("input", (e) => {
+      renderPlayers(filterPlayers(latestPlayers, e.target.value));
+    });
+
+    window.__setStatus = async (uid, status) => {
+      try {
+        await updatePlayerAccountStatus(db, uid, status);
+        showBanner(`Player status set to ${status}.`);
+      } catch (e) { showBanner(e.message, true); }
+    };
+
+    window.__editPlayerStats = async (uid) => {
+      const p = latestPlayers.find((x) => (x.uid || x.id) === uid);
+      if (!p) return;
+      const username = prompt("Username:", p.username || "");
+      if (username === null) return;
+      const ffUid = prompt("Free Fire UID:", p.ffUid || "");
+      if (ffUid === null) return;
+      const totalPoints = prompt("Total Points:", String(p.totalPoints ?? 0));
+      if (totalPoints === null) return;
+      try {
+        await adminUpdatePlayerProfile(db, uid, { username, ffUid, totalPoints });
+        showBanner("Player profile updated.");
+      } catch (e) { showBanner(e.message, true); }
+    };
+
+    function renderMatchTournamentSelect(list) {
+      const sel = document.getElementById("matchTournamentSelect");
+      const prev = sel.value;
+      sel.innerHTML = list.map((t) => `<option value="${t.id}">${t.title} (${t.mode})</option>`).join("");
+      if (prev && list.some((t) => t.id === prev)) sel.value = prev;
+      if (sel.value) loadRegisteredForSelected();
+    }
+
+    async function loadRegisteredForSelected() {
+      const tId = document.getElementById("matchTournamentSelect").value;
+      if (!tId) return;
+      const regs = await getTournamentRegistrations(db, tId);
+      document.getElementById("registeredCountHint").textContent = `${regs.length} registered player(s) in this tournament.`;
+    }
+
+    document.getElementById("matchTournamentSelect").addEventListener("change", loadRegisteredForSelected);
+
+    document.getElementById("saveRoomBtn").addEventListener("click", async () => {
+      const tId = document.getElementById("matchTournamentSelect").value;
+      if (!tId) return;
+      try {
+        await saveMatchRoomCredentials(db, tId, {
+          roomId: document.getElementById("roomIdInput").value,
+          roomPassword: document.getElementById("roomPassInput").value,
+          scheduleNote: document.getElementById("roomNoteInput").value,
+          published: document.getElementById("roomPublishedCheck").checked
+        });
+        showBanner("Match room credentials saved.");
+      } catch (e) { showBanner(e.message, true); }
+    });
+
+    function addStandingRow(prefill = {}) {
+      const div = document.createElement("div");
+      div.className = "list-item standing-row";
+      div.innerHTML = `
+        <input class="s-uid" placeholder="Player UID" value="${prefill.uid || ""}" />
+        <input class="s-name" style="margin-top:6px;" placeholder="Username" value="${prefill.username || ""}" />
+        <div class="row">
+          <input class="s-place" style="flex:1;" type="number" min="1" placeholder="Rank #" value="${prefill.placement || 1}" />
+          <input class="s-kills" style="flex:1;" type="number" min="0" placeholder="Kills" value="${prefill.kills || 0}" />
+          <input class="s-pts" style="flex:1;" type="number" min="0" placeholder="Points" value="${prefill.points || 0}" />
+          <input class="s-prize" style="flex:1;" type="number" min="0" placeholder="Prize Coins" value="${prefill.prizeCoins || 0}" />
+        </div>
+      `;
+      document.getElementById("standingsRows").appendChild(div);
+    }
+
+    document.getElementById("addStandingRowBtn").addEventListener("click", () => addStandingRow());
+    addStandingRow();
+
+    document.getElementById("publishResultsBtn").addEventListener("click", async () => {
+      const tId = document.getElementById("matchTournamentSelect").value;
+      if (!tId) return;
+      const rows = Array.from(document.querySelectorAll(".standing-row")).map((el) => ({
+        uid: el.querySelector(".s-uid").value.trim(),
+        username: el.querySelector(".s-name").value.trim(),
+        placement: Number(el.querySelector(".s-place").value || 99),
+        kills: Number(el.querySelector(".s-kills").value || 0),
+        points: Number(el.querySelector(".s-pts").value || 0),
+        prizeCoins: Number(el.querySelector(".s-prize").value || 0)
+      })).filter((r) => r.uid);
+
+      try {
+        await adminPublishResultsAndLeaderboard(db, tId, rows);
+        showBanner("Results published, leaderboard updated, and prizes distributed.");
+      } catch (e) { showBanner(e.message, true); }
+    });
+
+    function renderAnnouncements(list) {
+      document.getElementById("adminAnnouncementList").innerHTML = list.map((a) => `
+        <div class="list-item">
+          <strong>${a.title}</strong> ${a.pinned ? '<span class="pill">Pinned</span>' : ""}
+          <p class="muted" style="margin-top:4px;">${a.message}</p>
+          <div class="row">
+            <button class="btn-ghost" onclick="window.__editAnn('${a.id}', ${JSON.stringify(a.title)}, ${JSON.stringify(a.message)}, ${Boolean(a.pinned)})">Edit</button>
+            <button class="btn-danger" onclick="window.__delAnn('${a.id}')">Delete</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    window.__editAnn = (id, title, message, pinned) => {
+      document.getElementById("editAnnId").value = id;
+      document.getElementById("annFormHeading").textContent = "Edit Announcement";
+      document.getElementById("annTitle").value = title;
+      document.getElementById("annMessage").value = message;
+      document.getElementById("annPinned").checked = pinned;
+      document.getElementById("cancelAnnEditBtn").classList.remove("hidden");
+    };
+
+    window.__delAnn = async (id) => {
+      try {
+        await deleteAnnouncement(db, id);
+        showBanner("Announcement deleted.");
+      } catch (e) { showBanner(e.message, true); }
+    };
+
+    document.getElementById("cancelAnnEditBtn").addEventListener("click", () => {
+      document.getElementById("announcementForm").reset();
+      document.getElementById("editAnnId").value = "";
+      document.getElementById("annFormHeading").textContent = "Post Announcement";
+      document.getElementById("cancelAnnEditBtn").classList.add("hidden");
+    });
+
+    document.getElementById("announcementForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentAdmin) return;
+      const editId = document.getElementById("editAnnId").value;
+      const payload = {
+        title: document.getElementById("annTitle").value,
+        message: document.getElementById("annMessage").value,
+        pinned: document.getElementById("annPinned").checked
+      };
+      try {
+        if (editId) {
+          await updateAnnouncement(db, editId, payload);
+          showBanner("Announcement updated.");
+        } else {
+          await createAnnouncement(db, currentAdmin.uid, payload);
+          showBanner("Announcement posted.");
+        }
+        document.getElementById("announcementForm").reset();
+        document.getElementById("editAnnId").value = "";
+        document.getElementById("annFormHeading").textContent = "Post Announcement";
+        document.getElementById("cancelAnnEditBtn").classList.add("hidden");
+      } catch (err) { showBanner(err.message, true); }
+    });
+  </script>
+</body>
+</html>
