@@ -1,0 +1,118 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active != false;
+    }
+
+    // Admin whitelist: managed via Firebase Console / Admin SDK only
+    match /admins/{adminId} {
+      allow read: if isSignedIn() && request.auth.uid == adminId;
+      allow write: if false;
+    }
+
+    // Player profiles & leaderboard stats
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.status == 'active';
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.playerId == resource.data.playerId
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.totalWins == resource.data.totalWins
+          && request.resource.data.totalKills == resource.data.totalKills
+          && request.resource.data.matchesPlayed == resource.data.matchesPlayed
+          && request.resource.data.totalPoints == resource.data.totalPoints
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Tournaments
+    match /tournaments/{tournamentId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinedCount'])
+          && request.resource.data.joinedCount == resource.data.joinedCount + 1
+          && request.resource.data.joinedCount <= resource.data.maxSlots
+        );
+    }
+
+    // Registrations (ID format: {tournamentId}_{uid})
+    match /registrations/{regId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && regId == request.resource.data.tournamentId + '_' + request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Private match room credentials: only admins and registered players can read
+    match /matches/{tournamentId} {
+      allow read: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.published == true
+          && exists(/databases/$(database)/documents/registrations/$(tournamentId + '_' + request.auth.uid))
+        );
+      allow write: if isAdmin();
+    }
+
+    // Official match results
+    match /results/{tournamentId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Wallets: players read their own balance; only admins or atomic client/server flow update
+    match /wallets/{userId} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.balance == 0;
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.balance <= resource.data.balance
+          && request.resource.data.balance >= 0
+        );
+      allow delete: if false;
+    }
+
+    // Transactions & notifications
+    match /transactions/{txId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid);
+      allow update: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // Announcements
+    match /announcements/{annId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
