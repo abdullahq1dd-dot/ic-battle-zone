@@ -449,71 +449,106 @@ self.addEventListener('fetch', (e) => {
     };
 
     // ========================================================================
-    // 2. CENTRAL APPLICATION STATE
+// 3. SECURITY & FORMATTING HELPERS
     // ========================================================================
-    function loadSavedFirebaseConfig() {
+    function esc(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function generateUniquePlayerId() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 6; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return `ICB-${code}`;
+    }
+
+    function formatDateTime(dateStr, timeStr) {
+      if (!dateStr) return "TBA";
       try {
-        const raw = localStorage.getItem(STORAGE_KEY_FB_CONFIG);
-        return raw ? JSON.parse(raw) : { ...DEFAULT_FIREBASE_CONFIG };
+        const d = new Date(`${dateStr}T${timeStr || "00:00"}`);
+        if (isNaN(d.getTime())) return `${dateStr} ${timeStr || ""}`;
+        const datePart = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        const timePart = timeStr
+          ? ` • ${d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
+          : "";
+        return datePart + timePart;
       } catch {
-        return { ...DEFAULT_FIREBASE_CONFIG };
+        return `${dateStr} ${timeStr || ""}`;
       }
     }
 
-    const state = {
-      fbConfig: loadSavedFirebaseConfig(),
-      fbApp: null,
-      auth: null,
-      db: null,
-      fbError: null,
+    function formatTimestamp(ts) {
+      if (!ts) return "Just now";
+      try {
+        const d = ts.toDate ? ts.toDate() : new Date(ts);
+        return d.toLocaleString("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+      } catch {
+        return "Recent";
+      }
+    }
 
-      authUser: null,
-      authLoading: true,
-      authMode: "login", // 'login' | 'register' | 'forgot'
+    function showToast(message, type = "info") {
+      const container = document.getElementById("toast-container");
+      if (!container) return;
 
-      userProfile: null,
-      wallet: { balance: 0 },
-      isAdmin: false,
+      const el = document.createElement("div");
+      const borderClass =
+        type === "error"
+          ? "bg-red-950/95 border-red-500 text-red-100"
+          : type === "success"
+          ? "bg-[#081E24]/95 border-cyan-400 text-cyan-100 shadow-[0_0_24px_rgba(0,229,255,0.35)]"
+          : "bg-[#111114]/95 border-cyan-500/40 text-white";
 
-      activeTab: "home", // 'home' | 'matches' | 'results' | 'leaderboard' | 'profile' | 'wallet' | 'contact' | 'admin'
-      homeCategoryFilter: "ALL", // 'ALL' | 'Solo' | 'Duo' | 'Squad'
-      matchesFilter: "upcoming", // 'upcoming' | 'live' | 'completed'
-      expandedResultId: null,
-      editingProfile: false,
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border backdrop-blur-md flex items-center justify-between gap-3 shadow-2xl transition-all duration-300 ${borderClass}`;
+      el.innerHTML = `
+        <div class="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+          <span class="w-2 h-2 rounded-full ${type === "error" ? "bg-red-400" : "bg-cyan-400"} shrink-0"></span>
+          <span>${esc(message)}</span>
+        </div>
+        <button class="text-zinc-400 hover:text-white text-xs font-bold px-1" onclick="this.parentElement.remove()">✕</button>
+      `;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        setTimeout(() => el.remove(), 300);
+      }, 4200);
+    }
 
-      tournaments: [],
-      myRegistrations: [],
-      roomCredentials: {}, // tournamentId -> { roomId, roomPassword, published }
-      allRegistrationsCount: 0,
-      announcements: [],
-      notifications: [],
-      transactions: [],
-      leaderboardUsers: [],
-      completedResults: {}, // tournamentId -> result doc
-      supportSettings: {
-        whatsappNumber: "+923000000000",
-        whatsappLink: "https://wa.me/923000000000",
-        supportHours: "12:00 PM - 11:00 PM PKT",
-        instructions: "Always share your Player ID (ICB-XXXXXX) and Tournament Name when messaging WhatsApp support."
-      },
+    async function copyToClipboard(text, label = "Text") {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        showToast(`${label} copied to clipboard!`, "success");
+      } catch {
+        showToast(`Could not copy ${label}.`, "error");
+      }
+    }
 
-      // Active Modals
-      activeModal: null, // null | 'tournament' | 'notifications' | 'setup'
-      selectedTournamentId: null,
-      modalParticipants: [],
-      setupTab: "config", // 'config' | 'rules' | 'pwa'
-
-      // Admin Sub-state
-      adminTab: "overview", // 'overview' | 'tournaments' | 'rooms' | 'results' | 'players' | 'announcements'
-      adminEditingTournamentId: null,
-      adminRoomTournamentId: "",
-      adminRoomParticipants: [],
-      adminResultTournamentId: "",
-      adminResultRows: [],
-      adminPlayerSearch: "",
-
-      unsubscribers: [],
-      roomUnsubs: []
-    };
+    function isFirebaseConfigured() {
+      return Boolean(state.fbConfig && state.fbConfig.apiKey && state.fbConfig.projectId);
+    }
 
     // ========================================================================
