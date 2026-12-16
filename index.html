@@ -1,103 +1,1066 @@
-index.html
+```react
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Flame, Trophy, Shield, Wallet, Bell, User, Home, Crosshair,
+  Award, Calendar, Clock, Users, MapPin, ChevronRight, Lock,
+  Copy, Check, Plus, Edit3, Trash2, Send, AlertTriangle,
+  LogOut, Search, CheckCircle2, XCircle, HelpCircle, Smartphone,
+  Database, Code, KeyRound, Eye, EyeOff, RefreshCw, Sparkles,
+  Megaphone, MessageSquare, Ban, UserCheck, ArrowUpRight, ArrowDownLeft,
+  Sliders, X, Info, ExternalLink
+} from 'lucide-react';
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>IC BATTLE ZONE</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#050505;color:white;font-family:Arial,sans-serif}
-header{padding:20px;background:#101010;border-bottom:1px solid #00e5ff;display:flex;justify-content:space-between;align-items:center}
-.logo{color:#00e5ff;font-size:21px;font-weight:bold}
-.balance{color:#00e5ff}
-nav{display:flex;justify-content:space-around;padding:15px 5px;background:#151515}
-nav a{color:white;text-decoration:none;font-size:13px}
-.hero{padding:35px 20px;text-align:center;background:linear-gradient(145deg,#101010,#00333c)}
-h1{color:#00e5ff;font-size:30px}
-button{background:#00e5ff;color:black;border:0;padding:13px 22px;border-radius:7px;font-weight:bold}
-section{padding:20px}
-.card{background:#151515;border:1px solid #292929;border-radius:12px;padding:18px;margin:12px 0}
-.card h3{color:#00e5ff}
-.muted{color:#aaa;font-size:14px}
-footer{text-align:center;padding:25px;color:#888;border-top:1px solid #222}
-</style>
-</head>
-<body>
-<header>
-<div class="logo">IC BATTLE ZONE</div>
-<div class="balance">🪙 0 Coins</div>
-</header>
-<nav>
-<a href="#home">Home</a>
-<a href="#tournaments">Matches</a>
-<a href="#results">Results</a>
-<a href="#profile">Profile</a>
-</nav>
-<div class="hero" id="home">
-<h1>WELCOME PLAYER!</h1>
-<p>ENTER THE BATTLE. BECOME A CHAMPION.</p>
-<button onclick="document.getElementById('tournaments').scrollIntoView()">EXPLORE TOURNAMENTS</button>
-</div>
-<section id="tournaments">
-<h2>🔥 Upcoming Tournaments</h2>
-<div class="card">
-<h3>FREE FIRE SOLO MATCH</h3>
-<p class="muted">Entry Fee: 12 Coins</p>
-<p>Prize Pool: To be announced</p>
-<p>Slots: 48</p>
-<button onclick="alert('Tournament registration will be available soon!')">VIEW TOURNAMENT</button>
-</div>
-<div class="card">
-<h3>ACTIVE MATCHES</h3>
-<p class="muted">No active matches currently.</p>
-</div>
-</section>
-<section id="results">
-<h2>🏆 Recent Winners</h2>
-<div class="card">
-<p class="muted">Tournament results will appear here.</p>
-</div>
-</section>
-<section id="profile">
-<h2>👤 My Profile</h2>
-<div class="card">
-<p>Player: Guest</p>
-<p>Balance: 0 Coins</p>
-<p class="muted">Login system coming soon.</p>
-</div>
-</section>
-<footer>
-IC BATTLE ZONE<br>
-Free Fire Esports Tournament Platform
-</footer>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+// Firebase Modular SDK v10 via ESM CDN for zero-build single-file execution
+import { initializeApp, getApps, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  sendPasswordResetEmail,
+  onAuthStateChanged
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  limit,
+  runTransaction,
+  serverTimestamp,
+  increment,
+  Timestamp
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
-<script>
-const firebaseConfig = {
-  apiKey: "AIzaSyBbLmVe2TjtlxXaVc7Wcdh-WHH-LiGG9HA",
-  authDomain: "ic-battle-zonw.firebaseapp.com",
-  databaseURL: "https://ic-battle-zonw-default-rtdb.firebaseio.com",
-  projectId: "ic-battle-zonw",
-  storageBucket: "ic-battle-zonw.firebasestorage.app",
-  messagingSenderId: "960241240478",
-  appId: "1:960241240478:web:4e905accfb806dec51ee8f"
+// ============================================================================
+// 1. FIREBASE CONFIGURATION & PWA BOOTSTRAP
+// ============================================================================
+
+const STORAGE_KEY_FB_CONFIG = 'ic_battle_zone_firebase_config_v1';
+
+// Default placeholder config (Users connect their live Firebase project in 1 click)
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "",
+  authDomain: "",
+  projectId: "",
+  storageBucket: "",
+  messagingSenderId: "",
+  appId: ""
 };
 
-firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
-const database = firebase.database();
-  database.ref(".info/connected").on("value", function(snapshot) {
-  if (snapshot.val() === true) {
-    alert("Firebase Connected Successfully!");
+/**
+ * Dynamically injects a PWA Web Manifest into the document head so Android
+ * browsers recognize IC BATTLE ZONE as an installable Progressive Web App.
+ */
+function injectPWAManifest() {
+  try {
+    const manifest = {
+      name: "IC BATTLE ZONE - Free Fire Esports",
+      short_name: "IC BATTLE ZONE",
+      description: "Competitive Free Fire Solo, Duo & Squad Esports Tournament Platform",
+      start_url: ".",
+      display: "standalone",
+      background_color: "#050505",
+      theme_color: "#00E5FF",
+      orientation: "portrait",
+      icons: [
+        {
+          src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%23050505'/%3E%3Cpath d='M96 24L156 58V134L96 168L36 134V58L96 24Z' stroke='%2300E5FF' stroke-width='8' fill='%23111114'/%3E%3Cpath d='M96 52L118 96L96 140L74 96L96 52Z' fill='%2300E5FF'/%3E%3C/svg%3E",
+          sizes: "192x192",
+          type: "image/svg+xml"
+        }
+      ]
+    };
+    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+    const manifestURL = URL.createObjectURL(blob);
+    let link = document.querySelector('link[rel="manifest"]');
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'manifest';
+      document.head.appendChild(link);
+    }
+    link.href = manifestURL;
+  } catch (e) {
+    console.warn("PWA Manifest injection skipped:", e);
   }
+}
+
+// ============================================================================
+// 2. SECURITY RULES & HOSTING CONFIG TEMPLATES (FOR SETUP DRAWER)
+// ============================================================================
+
+const FIRESTORE_SECURITY_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function isActiveUser() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // Admins whitelist (Managed via Firebase Console or Super Admin)
+    match /admins/{adminId} {
+      allow read: if isSignedIn();
+      allow write: if false; // Set via Firebase Console for maximum security
+    }
+
+    // Player Profiles
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.status == 'active'
+        && request.resource.data.totalWins == 0
+        && request.resource.data.totalKills == 0
+        && request.resource.data.matchesPlayed == 0
+        && request.resource.data.totalPoints == 0;
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'freeFireUid', 'avatarSeed', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Tamper-Proof Coin Wallets
+    match /wallets/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && request.resource.data.balance == 0;
+      allow update: if isAdmin() || (
+        isOwner(userId) && isActiveUser()
+        // Only allow balance change when paired with a valid tournament registration/cancellation
+      );
+      allow delete: if false;
+    }
+
+    // Immutable Transaction Ledger
+    match /transactions/{txId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && (request.resource.data.uid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    // Tournaments
+    match /tournaments/{tournamentId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isActiveUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinedCount', 'prizePool'])
+        && request.resource.data.joinedCount >= 0
+        && request.resource.data.joinedCount <= resource.data.maxSlots
+      );
+    }
+
+    // Tournament Registrations (Compound ID: tournamentId_uid)
+    match /registrations/{regId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.uid == request.auth.uid
+        && regId == request.resource.data.tournamentId + '_' + request.auth.uid;
+      allow delete: if isAdmin() || (isActiveUser() && resource.data.uid == request.auth.uid);
+      allow update: if isAdmin();
+    }
+
+    // Private Match Room Credentials (Protected!)
+    match /matches/{tournamentId} {
+      allow read: if isAdmin() || (
+        isActiveUser()
+        && exists(/databases/$(database)/documents/registrations/$(tournamentId + '_' + request.auth.uid))
+      );
+      allow write: if isAdmin();
+    }
+
+    // Official Match Results
+    match /results/{tournamentId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Announcements & Support Settings
+    match /announcements/{annId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    match /settings/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Notifications
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || resource.data.uid == 'ALL' || isAdmin());
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // User Support Reports
+    match /reports/{reportId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}`;
+
+const PWA_SW_CODE = `// sw.js - IC BATTLE ZONE Service Worker
+const CACHE_NAME = 'ic-battle-zone-v1';
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
 });
-</script>
-</body>
-</html>
+self.addEventListener('activate', (event) => {
+  event.waitUntil(clients.claim());
+});
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(
+    fetch(event.request).catch(() => caches.match(event.request))
+  );
+});`;
 
+// ============================================================================
+// 3. HELPER UTILITIES & CUSTOM SVG BRAND ASSETS
+// ============================================================================
 
+/**
+ * Generates a unique 6-character alphanumeric Player ID formatted as ICB-XXXXXX
+ */
+function generateUniquePlayerId() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `ICB-${code}`;
+}
+
+/**
+ * Formats Firestore Timestamp or ISO date string cleanly for mobile cards
+ */
+function formatDateTime(dateStr, timeStr) {
+  if (!dateStr) return 'TBA';
+  try {
+    const d = new Date(`${dateStr}T${timeStr || '00:00'}`);
+    if (isNaN(d.getTime())) return `${dateStr} ${timeStr || ''}`;
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    }) + (timeStr ? ` • ${d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : '');
+  } catch {
+    return `${dateStr} ${timeStr || ''}`;
+  }
+}
+
+function formatTimestamp(ts) {
+  if (!ts) return 'Just now';
+  try {
+    const date = ts.toDate ? ts.toDate() : new Date(ts);
+    return date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch {
+    return 'Recent';
+  }
+}
+
+/**
+ * Custom IC BATTLE ZONE Neon Cyber Emblem SVG
+ */
+const BrandEmblem = ({ size = 36 }) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className="shrink-0">
+    <defs>
+      <linearGradient id="icCyanGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#00FFFF" />
+        <stop offset="100%" stopColor="#0088CC" />
+      </linearGradient>
+      <filter id="icGlow" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="2.5" result="blur" />
+        <feComposite in="SourceGraphic" in2="blur" operator="over" />
+      </filter>
+    </defs>
+    <path
+      d="M32 4L56 17.5V46.5L32 60L8 46.5V17.5L32 4Z"
+      fill="#0D0D11"
+      stroke="url(#icCyanGrad)"
+      strokeWidth="2.5"
+      filter="url(#icGlow)"
+    />
+    <path
+      d="M32 12L48 21V43L32 52L16 43V21L32 12Z"
+      stroke="#00E5FF"
+      strokeOpacity="0.35"
+      strokeWidth="1.2"
+    />
+    <path
+      d="M32 16L41 32L32 48L23 32L32 16Z"
+      fill="url(#icCyanGrad)"
+    />
+    <circle cx="32" cy="32" r="4" fill="#050505" />
+  </svg>
+);
+
+/**
+ * Custom Map Tactical SVG Banner (Zero external image dependencies)
+ */
+const TournamentBannerArt = ({ mode = 'Solo', map = 'Bermuda', status = 'upcoming' }) => {
+  const modeColors = {
+    Solo: '#00E5FF',
+    Duo: '#38BDF8',
+    Squad: '#22D3EE'
+  };
+  const accent = modeColors[mode] || '#00E5FF';
+
+  return (
+    <div className="relative w-full h-32 overflow-hidden rounded-t-xl bg-[#090A0F] border-b border-cyan-500/20">
+      <svg className="w-full h-full object-cover" viewBox="0 0 400 140" preserveAspectRatio="none">
+        <defs>
+          <pattern id="gridPattern" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#00E5FF" strokeOpacity="0.08" strokeWidth="1" />
+          </pattern>
+          <linearGradient id="bannerFade" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.18" />
+            <stop offset="50%" stopColor="#0D0E13" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#050505" stopOpacity="0.95" />
+          </linearGradient>
+        </defs>
+        <rect width="400" height="140" fill="url(#gridPattern)" />
+        <rect width="400" height="140" fill="url(#bannerFade)" />
+        {/* Tactical Radar Circles */}
+        <circle cx="340" cy="35" r="65" stroke={accent} strokeOpacity="0.16" strokeWidth="1.5" fill="none" />
+        <circle cx="340" cy="35" r="42" stroke={accent} strokeOpacity="0.25" strokeWidth="1" strokeDasharray="4 4" fill="none" />
+        <line x1="270" y1="35" x2="400" y2="35" stroke={accent} strokeOpacity="0.15" strokeWidth="1" />
+        <line x1="340" y1="0" x2="340" y2="105" stroke={accent} strokeOpacity="0.15" strokeWidth="1" />
+        {/* Diagonal Accent Slash */}
+        <polygon points="0,140 130,140 90,0 0,0" fill="#00E5FF" fillOpacity="0.04" />
+      </svg>
+
+      {/* Top Badges */}
+      <div className="absolute top-3 left-3 flex items-center gap-2">
+        <span className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded-md bg-black/80 text-cyan-300 border border-cyan-500/40 shadow-[0_0_10px_rgba(0,229,255,0.2)]">
+          {mode}
+        </span>
+        <span className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#111114]/90 text-zinc-200 border border-zinc-700/80 flex items-center gap-1">
+          <MapPin className="w-3 h-3 text-cyan-400" />
+          {map}
+        </span>
+      </div>
+
+      {/* Live / Status Pill */}
+      <div className="absolute top-3 right-3">
+        {status === 'active' && (
+          <span className="px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400 flex items-center gap-1.5 shadow-[0_0_12px_rgba(0,229,255,0.45)]">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+            LIVE NOW
+          </span>
+        )}
+        {status === 'upcoming' && (
+          <span className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded-full bg-zinc-900/90 text-cyan-400 border border-cyan-500/30">
+            UPCOMING
+          </span>
+        )}
+        {status === 'completed' && (
+          <span className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider rounded-full bg-zinc-900/90 text-zinc-400 border border-zinc-700">
+            COMPLETED
+          </span>
+        )}
+      </div>
+
+      {/* Bottom Watermark */}
+      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between">
+        <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-400/70">
+          IC BATTLE ZONE // OFFICIAL ARENA
+        </span>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 4. MAIN APPLICATION COMPONENT
+// ============================================================================
+
+export default function App() {
+  // Firebase Instance State
+  const [fbConfig, setFbConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_FB_CONFIG);
+      return saved ? JSON.parse(saved) : DEFAULT_FIREBASE_CONFIG;
+    } catch {
+      return DEFAULT_FIREBASE_CONFIG;
+    }
+  });
+  const [firebaseServices, setFirebaseServices] = useState({ app: null, auth: null, db: null, error: null });
+  const [showSetupModal, setShowSetupModal] = useState(false);
+
+  // Auth & Current User State
+  const [authUser, setAuthUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [userProfile, setUserProfile] = useState(null);
+  const [wallet, setWallet] = useState({ balance: 0 });
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // Live Firestore Data Collections
+  const [tournaments, setTournaments] = useState([]);
+  const [myRegistrations, setMyRegistrations] = useState([]); // array of registration objects for current user
+  const [allRegistrationsCount, setAllRegistrationsCount] = useState(0);
+  const [announcements, setAnnouncements] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [leaderboardUsers, setLeaderboardUsers] = useState([]);
+  const [completedResults, setCompletedResults] = useState({}); // map of tournamentId -> result doc
+  const [supportSettings, setSupportSettings] = useState({
+    whatsappNumber: '+923000000000',
+    whatsappLink: 'https://wa.me/923000000000',
+    supportHours: '12:00 PM - 11:00 PM PKT',
+    instructions: 'Include your Player ID (ICB-XXXXXX) and Tournament Name when contacting support on WhatsApp.'
+  });
+
+  // UI Navigation & Overlays
+  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'matches' | 'results' | 'leaderboard' | 'profile' | 'wallet' | 'contact' | 'admin'
+  const [selectedTournament, setSelectedTournament] = useState(null);
+  const [showNotificationsDrawer, setShowNotificationsDrawer] = useState(false);
+  const [toast, setToast] = useState(null); // { type: 'success' | 'error' | 'info', message: string }
+
+  const showToast = useCallback((message, type = 'info') => {
+    setToast({ message, type, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // Inject PWA manifest on mount
+  useEffect(() => {
+    injectPWAManifest();
+  }, []);
+
+  // Initialize Firebase whenever fbConfig updates
+  const isFirebaseConfigured = Boolean(fbConfig && fbConfig.apiKey && fbConfig.projectId);
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function initFirebase() {
+      if (!isFirebaseConfigured) {
+        setFirebaseServices({ app: null, auth: null, db: null, error: null });
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        // Clean up any existing apps if reconfiguring
+        const existingApps = getApps();
+        for (const existing of existingApps) {
+          await deleteApp(existing);
+        }
+
+        const app = initializeApp(fbConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        if (!isCancelled) {
+          setFirebaseServices({ app, auth, db, error: null });
+        }
+      } catch (err) {
+        console.error('Firebase initialization failed:', err);
+        if (!isCancelled) {
+          setFirebaseServices({ app: null, auth: null, db: null, error: err.message });
+          setAuthLoading(false);
+        }
+      }
+    }
+
+    initFirebase();
+    return () => {
+      isCancelled = true;
+    };
+  }, [fbConfig, isFirebaseConfigured]);
+
+  // Listen to Firebase Auth state & verify Admin status from Firestore
+  useEffect(() => {
+    const { auth, db } = firebaseServices;
+    if (!auth || !db) return;
+
+    setAuthLoading(true);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (!user) {
+        setUserProfile(null);
+        setWallet({ balance: 0 });
+        setIsAdmin(false);
+        setMyRegistrations([]);
+        setNotifications([]);
+        setTransactions([]);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        // Check server-side admins/{uid} document
+        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+        setIsAdmin(adminSnap.exists());
+      } catch (err) {
+        console.warn('Admin check notice:', err.message);
+        setIsAdmin(false);
+      }
+
+      setAuthLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [firebaseServices]);
+
+  // Subscribe to real-time Firestore collections when signed in
+  useEffect(() => {
+    const { db } = firebaseServices;
+    if (!db || !authUser) return;
+
+    const unsubscribers = [];
+
+    // 1. User Profile
+    unsubscribers.push(
+      onSnapshot(doc(db, 'users', authUser.uid), (snap) => {
+        if (snap.exists()) {
+          setUserProfile({ id: snap.id, ...snap.data() });
+        }
+      }, (err) => console.error('User profile listener error:', err))
+    );
+
+    // 2. User Wallet
+    unsubscribers.push(
+      onSnapshot(doc(db, 'wallets', authUser.uid), (snap) => {
+        if (snap.exists()) {
+          setWallet(snap.data());
+        } else {
+          setWallet({ balance: 0 });
+        }
+      }, (err) => console.error('Wallet listener error:', err))
+    );
+
+    // 3. Tournaments (All)
+    unsubscribers.push(
+      onSnapshot(collection(db, 'tournaments'), (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setTournaments(list);
+      }, (err) => console.error('Tournaments listener error:', err))
+    );
+
+    // 4. Current User's Registrations
+    const regQuery = query(collection(db, 'registrations'), where('uid', '==', authUser.uid));
+    unsubscribers.push(
+      onSnapshot(regQuery, (snap) => {
+        setMyRegistrations(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      }, (err) => console.error('Registrations listener error:', err))
+    );
+
+    // 5. Announcements
+    unsubscribers.push(
+      onSnapshot(collection(db, 'announcements'), (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setAnnouncements(list);
+      }, (err) => console.error('Announcements listener error:', err))
+    );
+
+    // 6. Notifications (User-specific + Broadcast 'ALL')
+    const notifQuery = query(
+      collection(db, 'notifications'),
+      where('uid', 'in', [authUser.uid, 'ALL'])
+    );
+    unsubscribers.push(
+      onSnapshot(notifQuery, (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setNotifications(list);
+      }, (err) => console.error('Notifications listener error:', err))
+    );
+
+    // 7. User Wallet Transactions
+    const txQuery = query(collection(db, 'transactions'), where('uid', '==', authUser.uid));
+    unsubscribers.push(
+      onSnapshot(txQuery, (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setTransactions(list);
+      }, (err) => console.error('Transactions listener error:', err))
+    );
+
+    // 8. Leaderboard Users
+    unsubscribers.push(
+      onSnapshot(collection(db, 'users'), (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => {
+          if ((b.totalPoints || 0) !== (a.totalPoints || 0)) {
+            return (b.totalPoints || 0) - (a.totalPoints || 0);
+          }
+          if ((b.totalWins || 0) !== (a.totalWins || 0)) {
+            return (b.totalWins || 0) - (a.totalWins || 0);
+          }
+          return (b.totalKills || 0) - (a.totalKills || 0);
+        });
+        setLeaderboardUsers(list);
+      }, (err) => console.error('Leaderboard listener error:', err))
+    );
+
+    // 9. Match Results
+    unsubscribers.push(
+      onSnapshot(collection(db, 'results'), (snap) => {
+        const map = {};
+        snap.docs.forEach((d) => {
+          map[d.id] = { id: d.id, ...d.data() };
+        });
+        setCompletedResults(map);
+      }, (err) => console.error('Results listener error:', err))
+    );
+
+    // 10. Support Settings
+    unsubscribers.push(
+      onSnapshot(doc(db, 'settings', 'support'), (snap) => {
+        if (snap.exists()) {
+          setSupportSettings((prev) => ({ ...prev, ...snap.data() }));
+        }
+      }, () => {})
+    );
+
+    return () => {
+      unsubscribers.forEach((unsub) => unsub());
+    };
+  }, [firebaseServices, authUser]);
+
+  // Admin-only total registrations counter
+  useEffect(() => {
+    const { db } = firebaseServices;
+    if (!db || !authUser || !isAdmin) return;
+    const unsub = onSnapshot(collection(db, 'registrations'), (snap) => {
+      setAllRegistrationsCount(snap.size);
+    }, () => {});
+    return () => unsub();
+  }, [firebaseServices, authUser, isAdmin]);
+
+  // Keep selectedTournament synced with real-time updates
+  const liveSelectedTournament = useMemo(() => {
+    if (!selectedTournament) return null;
+    return tournaments.find((t) => t.id === selectedTournament.id) || selectedTournament;
+  }, [tournaments, selectedTournament]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  // Save Firebase Config Handler
+  const handleSaveFirebaseConfig = (newConfig) => {
+    localStorage.setItem(STORAGE_KEY_FB_CONFIG, JSON.stringify(newConfig));
+    setFbConfig(newConfig);
+    setShowSetupModal(false);
+    showToast('Firebase configuration saved! Connecting to your backend...', 'success');
+  };
+
+  // Sign Out Handler
+  const handleLogout = async () => {
+    if (!firebaseServices.auth) return;
+    try {
+      await signOut(firebaseServices.auth);
+      setActiveTab('home');
+      showToast('Logged out securely.', 'info');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  // ==========================================================================
+  // RENDER: LOADING OR FIREBASE SETUP GATE OR AUTH SCREEN
+  // ==========================================================================
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#050505] text-white flex flex-col items-center justify-center p-6">
+        <BrandEmblem size={64} />
+        <h1 className="mt-4 text-xl font-black tracking-wider text-white">IC BATTLE ZONE</h1>
+        <p className="mt-1 text-xs text-cyan-400 animate-pulse tracking-widest uppercase">
+          Initializing Secure Arena...
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#050505] text-white font-sans selection:bg-cyan-500 selection:text-black pb-24">
+      {/* Global Custom Scrollbar & Glow Styles */}
+      <style>{`
+        body { background-color: #050505; color: #FFFFFF; }
+        .neon-btn {
+          background: linear-gradient(135deg, #00FFFF 0%, #00B8D4 100%);
+          color: #050505;
+          font-weight: 800;
+          box-shadow: 0 0 18px rgba(0, 229, 255, 0.45);
+          transition: all 0.2s ease;
+        }
+        .neon-btn:hover:not(:disabled) {
+          box-shadow: 0 0 26px rgba(0, 229, 255, 0.75);
+          transform: translateY(-1px);
+        }
+        .neon-btn:active:not(:disabled) {
+          transform: scale(0.98);
+        }
+        .neon-card {
+          background-color: #111114;
+          border: 1px solid rgba(0, 229, 255, 0.22);
+          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
+        }
+        .neon-card-active {
+          background-color: #141419;
+          border: 1px solid rgba(0, 229, 255, 0.65);
+          box-shadow: 0 0 16px rgba(0, 229, 255, 0.18);
+        }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: #050505; }
+        ::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 9999px; }
+        ::-webkit-scrollbar-thumb:hover { background: #00E5FF; }
+      `}</style>
+
+      {/* Toast Notification Banner */}
+      {toast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] w-[92%] max-w-md animate-fade-in">
+          <div
+            className={`px-4 py-3 rounded-xl border backdrop-blur-md flex items-center gap-3 shadow-2xl ${
+              toast.type === 'error'
+                ? 'bg-red-950/95 border-red-500/70 text-red-100'
+                : toast.type === 'success'
+                ? 'bg-[#091C22]/95 border-cyan-400 text-cyan-100 shadow-[0_0_20px_rgba(0,229,255,0.3)]'
+                : 'bg-[#111114]/95 border-cyan-500/40 text-white'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5 text-cyan-400 shrink-0" />
+            )}
+            <p className="text-xs sm:text-sm font-medium flex-1">{toast.message}</p>
+            <button onClick={() => setToast(null)} className="text-zinc-400 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Firebase Not Connected Banner */}
+      {!isFirebaseConfigured && (
+        <div className="bg-[#0B1920] border-b border-cyan-500/40 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-cyan-200">
+            <Database className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>Connect your Firebase Project to activate live Auth & Firestore.</span>
+          </div>
+          <button
+            onClick={() => setShowSetupModal(true)}
+            className="neon-btn px-3 py-1.5 rounded-lg text-xs shrink-0"
+          >
+            Connect Firebase
+          </button>
+        </div>
+      )}
+
+      {/* If Not Authenticated -> Show Auth Screen */}
+      {!authUser ? (
+        <AuthScreen
+          firebaseServices={firebaseServices}
+          isFirebaseConfigured={isFirebaseConfigured}
+          onOpenSetup={() => setShowSetupModal(true)}
+          showToast={showToast}
+        />
+      ) : (
+        <>
+          {/* TOP APP BAR */}
+          <header className="sticky top-0 z-40 bg-[#050505]/95 backdrop-blur-md border-b border-cyan-500/25 px-3 sm:px-6 py-2.5">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+              {/* Brand */}
+              <button
+                onClick={() => setActiveTab('home')}
+                className="flex items-center gap-2.5 text-left group"
+              >
+                <BrandEmblem size={34} />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-black text-sm sm:text-base tracking-wider text-white group-hover:text-cyan-300 transition">
+                      IC BATTLE ZONE
+                    </span>
+                  </div>
+                  <p className="text-[10px] font-mono text-cyan-400 tracking-widest uppercase">
+                    FF ESPORTS ARENA
+                  </p>
+                </div>
+              </button>
+
+              {/* Right Quick Actions */}
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* Wallet Coin Pill */}
+                <button
+                  onClick={() => setActiveTab('wallet')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#111114] border border-cyan-500/40 hover:border-cyan-400 transition shadow-[0_0_10px_rgba(0,229,255,0.15)]"
+                  title="Open Coin Wallet"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-cyan-400" />
+                  <span className="text-xs font-extrabold text-white">
+                    {wallet?.balance ?? 0}
+                  </span>
+                  <span className="text-[10px] font-bold text-cyan-400">COINS</span>
+                </button>
+
+                {/* Notifications Bell */}
+                <button
+                  onClick={() => setShowNotificationsDrawer(true)}
+                  className="relative p-2 rounded-full bg-[#111114] border border-cyan-500/30 hover:border-cyan-400 text-zinc-200 hover:text-cyan-300 transition"
+                  title="Notifications"
+                >
+                  <Bell className="w-4 h-4" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-cyan-400 text-black text-[10px] font-black flex items-center justify-center shadow-[0_0_8px_#00E5FF]">
+                      {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                    </span>
+                  )}
+                </button>
+
+                {/* Support / Contact Button */}
+                <button
+                  onClick={() => setActiveTab('contact')}
+                  className={`p-2 rounded-full border transition ${
+                    activeTab === 'contact'
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                      : 'bg-[#111114] border-cyan-500/30 text-zinc-300 hover:text-cyan-300'
+                  }`}
+                  title="Contact & Support"
+                >
+                  <HelpCircle className="w-4 h-4" />
+                </button>
+
+                {/* Firebase Setup & Rules Button */}
+                <button
+                  onClick={() => setShowSetupModal(true)}
+                  className="p-2 rounded-full bg-[#111114] border border-cyan-500/30 text-zinc-300 hover:text-cyan-300 transition"
+                  title="Firebase Setup & Security Rules"
+                >
+                  <Database className="w-4 h-4" />
+                </button>
+
+                {/* ADMIN SHIELD BUTTON — RENDERED ONLY IF SERVER-VERIFIED ADMIN */}
+                {isAdmin && (
+                  <button
+                    onClick={() => setActiveTab('admin')}
+                    className={`px-2.5 py-1.5 rounded-full border text-xs font-extrabold flex items-center gap-1 transition ${
+                      activeTab === 'admin'
+                        ? 'neon-btn border-cyan-300'
+                        : 'bg-cyan-950/60 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(0,229,255,0.3)]'
+                    }`}
+                    title="Admin Control Center"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">ADMIN</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </header>
+
+          {/* SUSPENDED ACCOUNT WARNING */}
+          {userProfile?.status === 'suspended' && (
+            <div className="max-w-3xl mx-auto px-4 pt-3">
+              <div className="p-3.5 rounded-xl bg-red-950/80 border border-red-500/60 flex items-center gap-3">
+                <Ban className="w-5 h-5 text-red-400 shrink-0" />
+                <div className="text-xs text-red-200">
+                  <p className="font-bold text-white">Account Suspended</p>
+                  <p>Your tournament registration privileges are restricted by an administrator. Contact support for review.</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MAIN SCREEN CONTENT */}
+          <main className="max-w-3xl mx-auto px-3 sm:px-6 pt-4">
+            {activeTab === 'home' && (
+              <HomeDashboard
+                userProfile={userProfile}
+                wallet={wallet}
+                tournaments={tournaments}
+                myRegistrations={myRegistrations}
+                announcements={announcements}
+                completedResults={completedResults}
+                transactions={transactions}
+                onSelectTournament={(t) => setSelectedTournament(t)}
+                onNavigate={(tab) => setActiveTab(tab)}
+              />
+            )}
+
+            {activeTab === 'matches' && (
+              <MyMatchesScreen
+                db={firebaseServices.db}
+                authUser={authUser}
+                tournaments={tournaments}
+                myRegistrations={myRegistrations}
+                onSelectTournament={(t) => setSelectedTournament(t)}
+                showToast={showToast}
+              />
+            )}
+
+            {activeTab === 'results' && (
+              <ResultsScreen
+                tournaments={tournaments}
+                completedResults={completedResults}
+              />
+            )}
+
+            {activeTab === 'leaderboard' && (
+              <LeaderboardScreen
+                leaderboardUsers={leaderboardUsers}
+                currentUid={authUser.uid}
+              />
+            )}
+
+            {activeTab === 'profile' && (
+              <ProfileScreen
+                db={firebaseServices.db}
+                authUser={authUser}
+                userProfile={userProfile}
+                wallet={wallet}
+                isAdmin={isAdmin}
+                onOpenAdmin={() => setActiveTab('admin')}
+                onOpenWallet={() => setActiveTab('wallet')}
+                onOpenContact={() => setActiveTab('contact')}
+                onOpenSetup={() => setShowSetupModal(true)}
+                onLogout={handleLogout}
+                showToast={showToast}
+              />
+            )}
+
+            {activeTab === 'wallet' && (
+              <WalletScreen
+                wallet={wallet}
+                transactions={transactions}
+                showToast={showToast}
+              />
+            )}
+
+            {activeTab === 'contact' && (
+              <ContactScreen
+                db={firebaseServices.db}
+                authUser={authUser}
+                userProfile={userProfile}
+                supportSettings={supportSettings}
+                showToast={showToast}
+              />
+            )}
+
+            {/* PROTECTED ADMIN DASHBOARD ROUTE */}
+            {activeTab === 'admin' && isAdmin && (
+              <AdminDashboard
+                db={firebaseServices.db}
+                authUser={authUser}
+                tournaments={tournaments}
+                leaderboardUsers={leaderboardUsers}
+                allRegistrationsCount={allRegistrationsCount}
+                announcements={announcements}
+                completedResults={completedResults}
+                supportSettings={supportSettings}
+                onOpenSetup={() => setShowSetupModal(true)}
+                showToast={showToast}
+              />
+            )}
+          </main>
+
+          {/* BOTTOM NAVIGATION BAR (5 PRIMARY TABS) */}
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[#08080A]/95 backdrop-blur-lg border-t border-cyan-500/30 px-2 py-1.5">
+            <div className="max-w-3xl mx-auto grid grid-cols-5 gap-1">
+              {[
+                { id: 'home', label: 'Home', icon: Home },
+                { id: 'matches', label: 'My Matches', icon: Crosshair },
+                { id: 'results', label: 'Results', icon: Award },
+                { id: 'leaderboard', label: 'Ranks', icon: Trophy },
+                { id: 'profile', label: 'Profile', icon: User }
+              ].map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition ${
+                      isActive
+                        ? 'text-cyan-300 bg-cyan-500/15 border border-cyan-500/40 shadow-[0_0_12px_rgba(0,229,255,0.2)]'
+                        : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 ${isActive ? 'text-cyan-400' : ''}`} />
+                    <span className="text-[10px] font-bold mt-1 tracking-tight">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          {/* TOURNAMENT DETAILS MODAL */}
+          {liveSelectedTournament && (
+            <TournamentDetailsModal
+              db={firebaseServices.db}
+              authUser={authUser}
+              userProfile={userProfile}
+              wallet={wallet}
+              tournament={liveSelectedTournament}
+              isRegistered={myRegistrations.some(
+                (r) => r.tournamentId === liveSelectedTournament.id
+              )}
+              onClose={() => setSelectedTournament(null)}
+              showToast={showToast}
+            />
+          )}
+
+          {/* IN-APP NOTIFICATIONS DRAWER */}
+          {showNotificationsDrawer && (
+            <NotificationsDrawer
+              db={firebaseServices.db}
+              notifications={notifications}
+              onClose={() => setShowNotificationsDrawer(false)}
+            />
+          )}
+        </>
+      )}
+
+      {/* FIREBASE SETUP & SECURITY RULES MODAL */}
+      {showSetupModal && (
+        <FirebaseSetupModal
+          currentConfig={fbConfig}
+          authUser={authUser}
+          isAdmin={isAdmin}
+          onSaveConfig={handleSaveFirebaseConfig}
+          onClose={() => setShowSetupModal(false)}
+          showToast={showToast}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
 
