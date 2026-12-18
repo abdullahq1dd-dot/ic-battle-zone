@@ -357,3 +357,36 @@ export async function adminEditPublishedResults(db, tournamentId, standings) {
     updatedAt: serverTimestamp()
   });
 }
+export function subscribeDepositRequests(db, onData, onError) {
+  return onSnapshot(
+    collection(db, "depositRequests"),
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data()
+      }));
+      list.sort((a, b) =>
+        (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+      );
+      onData(list);
+    },
+    onError
+  );
+}
+
+export function subscribeWithdrawalRequests(db, onData, onError) {
+  return onSnapshot(
+    collection(db, "withdrawalRequests"),
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data()
+      }));
+      list.sort((a, b) =>
+        (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+      );
+      onData(list);
+    },
+    onError
+  );
+}
