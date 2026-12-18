@@ -2469,17 +2469,69 @@ self.addEventListener('fetch', (e) => {
       `;
     }
 
-    function renderWalletTab() {
-      const bal = state.wallet?.balance ?? 0;
+        function renderWalletTab() {
+      const bal = Number(state.wallet?.balance ?? 0);
+      const transactions = Array.isArray(state.transactions)
+        ? state.transactions
+        : [];
 
       return `
         <div class="space-y-4 animate-screen">
           <div>
             <h2 class="text-lg font-black text-white">💰 Esports Coin Wallet</h2>
-            <p class="text-xs text-zinc-400">Tamper-proof server-validated coin balance & history.</p>
+            <p class="text-xs text-zinc-400">
+              Server-validated coin balance & history.
+            </p>
           </div>
 
-          <div class="esports-card-glow rounded-2xl p-5 tex
+          <div class="esports-card-glow rounded-2xl p-5">
+            <p class="text-xs font-bold uppercase text-zinc-400">
+              Available Balance
+            </p>
+            <h3 class="text-4xl font-black text-cyan-300 mt-2">
+              ${bal}
+            </h3>
+            <p class="text-xs text-zinc-400 mt-1">Esports Coins</p>
+          </div>
+
+          <div class="esports-card rounded-2xl p-4">
+            <h3 class="text-sm font-extrabold text-white mb-3">
+              Transaction History
+            </h3>
+
+            ${
+              transactions.length === 0
+                ? `<p class="text-xs text-zinc-400">
+                    No transactions recorded yet.
+                  </p>`
+                : `
+                  <div class="space-y-3">
+                    ${transactions.map((tx) => `
+                      <div class="flex justify-between items-center gap-3 border-b border-zinc-800 pb-2">
+                        <div>
+                          <p class="text-xs font-bold text-white">
+                            ${esc(tx.description || "Coin transaction")}
+                          </p>
+                          <p class="text-[10px] text-zinc-500">
+                            ${esc(formatTimestamp(tx.createdAt))}
+                          </p>
+                        </div>
+                        <span class="text-sm font-bold ${
+                          Number(tx.amount) >= 0
+                            ? "text-cyan-300"
+                            : "text-zinc-300"
+                        }">
+                          ${Number(tx.amount) >= 0 ? "+" : ""}${Number(tx.amount || 0)}
+                        </span>
+                      </div>
+                    `).join("")}
+                  </div>
+                `
+            }
+          </div>
+        </div>
+      `;
+        }
           // 8. MODALS & DRAWERS RENDERER
     // ========================================================================
     function renderModals() {
