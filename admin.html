@@ -375,14 +375,15 @@
       </section>
     </div>
   </main>
-
-  <nav id="adminBottomNav" class="bottom-nav hidden">
+<nav id="adminBottomNav" class="bottom-nav hidden">
     <button class="nav-btn active" data-tab="tab-overview">Stats</button>
     <button class="nav-btn" data-tab="tab-tournaments">Tourneys</button>
     <button class="nav-btn" data-tab="tab-players">Players</button>
     <button class="nav-btn" data-tab="tab-matches">Results</button>
     <button class="nav-btn" data-tab="tab-announcements">News</button>
-  </nav>
+    <button class="nav-btn" data-tab="tab-wallet">Wallet</button>
+</nav>
+  
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
@@ -405,7 +406,9 @@
       createAnnouncement,
       updateAnnouncement,
       deleteAnnouncement,
-      subscribeAllPlayers,
+            subscribeAllPlayers,
+      subscribeDepositRequests,
+      subscribeWithdrawalRequests,
       filterPlayers,
       updatePlayerAccountStatus,
       adminUpdatePlayerProfile,
