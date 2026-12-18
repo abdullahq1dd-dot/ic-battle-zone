@@ -2513,7 +2513,7 @@ self.addEventListener('fetch', (e) => {
                             ${esc(tx.description || "Coin transaction")}
                           </p>
                           <p class="text-[10px] text-zinc-500">
-                            ${esc(formatTimestamp(tx.createdAt))}
+                        ${esc(formatDateTime(tx.createdAt))}
                           </p>
                         </div>
                         <span class="text-sm font-bold ${
