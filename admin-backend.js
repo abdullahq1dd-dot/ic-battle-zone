@@ -18,12 +18,28 @@ import {
  * Verifies whether the signed-in user exists in /admins/{uid} with active status.
  */
 export async function verifyAdminAccess(db, uid) {
-  if (!uid) return { isAdmin: false, adminDoc: null };
+  if (!uid) {
+    return { isAdmin: false, adminDoc: null };
+  }
+
   const snap = await getDoc(doc(db, "admins", uid));
-  if (!snap.exists()) return { isAdmin: false, adminDoc: null };
+
+  if (!snap.exists()) {
+    return { isAdmin: false, adminDoc: null };
+  }
+
   const data = snap.data();
-  const active = data.active !== false && data.role !== "revoked";
-  return { isAdmin: active, adminDoc: { id: snap.id, ...data } };
+
+  const validAdmin =
+    data.active === true &&
+    ["admin", "superadmin"].includes(data.role);
+
+  return {
+    isAdmin: validAdmin,
+    adminDoc: validAdmin
+      ? { id: snap.id, ...data }
+      : null
+  };
 }
 
 /**
