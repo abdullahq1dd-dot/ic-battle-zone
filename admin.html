@@ -197,7 +197,7 @@
       background: #09090c;
       border-top: 1px solid var(--border);
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       z-index: 20;
     }
 
@@ -353,6 +353,30 @@
 
       <!-- TAB 5: ANNOUNCEMENTS -->
       <section id="tab-announcements" class="tab-panel hidden">
+                <div id="adminAnnouncementList"></div>
+      </section>
+
+      <!-- TAB 6: WALLET -->
+      <section id="tab-wallet" class="tab-panel hidden">
+
+        <div class="card">
+          <div class="card-title">Deposit Requests</div>
+          <div id="adminDepositRequests">
+            Loading deposit requests...
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Withdrawal Requests</div>
+          <div id="adminWithdrawalRequests">
+            Loading withdrawal requests...
+          </div>
+        </div>
+
+      </section>
+
+    </div>
+  </main>
         <div class="card">
           <div id="annFormHeading" class="card-title">Post Announcement</div>
           <form id="announcementForm">
@@ -525,7 +549,11 @@ const firebaseConfig = {
           renderPlayers(filterPlayers(latestPlayers, document.getElementById("playerSearchInput").value));
         }, (e) => showBanner(e.message, true)),
 
-        subscribeAnnouncements(db, renderAnnouncements, (e) => showBanner(e.message, true))
+        subscribeAnnouncements(db, renderAnnouncements, (e) => showBanner(e.message, true)),
+
+subscribeDepositRequests(db, renderDepositRequests, (e) => showBanner(e.message, true)),
+
+subscribeWithdrawalRequests(db, renderWithdrawalRequests, (e) => showBanner(e.message, true))
       );
     });
 
@@ -548,7 +576,46 @@ const firebaseConfig = {
         </div>
       `).join("");
     }
+    function escapeHTML(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      })[char]);
+    }
 
+    function renderRequestList(containerId, requests) {
+      const container = document.getElementById(containerId);
+
+      if (!container) return;
+
+      if (!requests.length) {
+        container.textContent = "No requests found.";
+        return;
+      }
+
+      container.innerHTML = requests.map((r) => `
+        <div class="list-item">
+          <strong>Request ID:</strong>
+          ${escapeHTML(r.id)}
+
+          <div>Player UID: ${escapeHTML(r.uid || "-")}</div>
+          <div>Amount: ${escapeHTML(r.amount ?? "-")}</div>
+          <div>Payment Method: ${escapeHTML(r.paymentMethod || "-")}</div>
+          <div>Status: ${escapeHTML(r.status || "pending")}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderDepositRequests(requests) {
+      renderRequestList("adminDepositRequests", requests);
+    }
+
+    function renderWithdrawalRequests(requests) {
+      renderRequestList("adminWithdrawalRequests", requests);
+                                                                                                     }
     window.__editTourney = (id) => {
       const t = latestTournaments.find((x) => x.id === id);
       if (!t) return;
