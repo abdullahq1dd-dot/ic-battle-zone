@@ -238,19 +238,37 @@ export async function updatePlayerAccountStatus(db, uid, status) {
     updatedAt: serverTimestamp()
   });
 }
-
-export async function adminUpdatePlayerProfile(db, uid, { username, ffUid, totalWins, totalKills, matchesPlayed, totalPoints }) {
+export async function adminUpdatePlayerProfile(db, uid, { username, ffUid, freeFireUid, totalWins, totalKills, matchesPlayed, totalPoints }) {
   const updates = { updatedAt: serverTimestamp() };
-  if (username !== undefined) updates.username = username.trim();
-  if (ffUid !== undefined) updates.ffUid = ffUid.trim();
-  if (totalWins !== undefined) updates.totalWins = Math.max(0, Number(totalWins));
-  if (totalKills !== undefined) updates.totalKills = Math.max(0, Number(totalKills));
-  if (matchesPlayed !== undefined) updates.matchesPlayed = Math.max(0, Number(matchesPlayed));
-  if (totalPoints !== undefined) updates.totalPoints = Math.max(0, Number(totalPoints));
+
+  if (username !== undefined) {
+    updates.username = username.trim();
+  }
+
+  const finalFreeFireUid = freeFireUid ?? ffUid;
+
+  if (finalFreeFireUid !== undefined) {
+    updates.freeFireUid = finalFreeFireUid.trim();
+  }
+
+  if (totalWins !== undefined) {
+    updates.totalWins = Math.max(0, Number(totalWins));
+  }
+
+  if (totalKills !== undefined) {
+    updates.totalKills = Math.max(0, Number(totalKills));
+  }
+
+  if (matchesPlayed !== undefined) {
+    updates.matchesPlayed = Math.max(0, Number(matchesPlayed));
+  }
+
+  if (totalPoints !== undefined) {
+    updates.totalPoints = Math.max(0, Number(totalPoints));
+  }
 
   await updateDoc(doc(db, "users", uid), updates);
 }
-
 /* ---------------- MATCH ROOMS & RESULTS / LEADERBOARD ---------------- */
 
 export async function getTournamentRegistrations(db, tournamentId) {
