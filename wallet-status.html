@@ -1,29 +1,293 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>IC BATTLE ZONE - Wallet</title>
+  <meta name="theme-color" content="#050505">
+  <title>IC BATTLE ZONE | Wallet</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      background: #050505;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    .container {
+      max-width: 650px;
+      margin: 30px auto;
+    }
+
+    h1 {
+      text-align: center;
+      color: #00E5FF;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #999;
+      margin-bottom: 25px;
+    }
+
+    .card {
+      background: #111114;
+      border: 1px solid rgba(0,229,255,.3);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+
+    .balance {
+      color: #00E5FF;
+      font-size: 32px;
+      font-weight: bold;
+      margin-top: 10px;
+    }
+
+    h2 {
+      font-size: 18px;
+      color: #00E5FF;
+    }
+
+    .item {
+      background: #08090C;
+      border: 1px solid #252a32;
+      border-radius: 9px;
+      padding: 13px;
+      margin-top: 10px;
+      overflow-wrap: anywhere;
+    }
+
+    .muted {
+      color: #999;
+      font-size: 13px;
+    }
+
+    .status {
+      color: #00E5FF;
+      font-weight: bold;
+    }
+
+    .error {
+      color: #ff7777;
+    }
+
+    .empty {
+      color: #999;
+      padding: 12px 0;
+    }
+
+    button {
+      background: #00E5FF;
+      color: #050505;
+      border: 0;
+      padding: 12px 18px;
+      border-radius: 8px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+  </style>
 </head>
+
 <body>
+  <main class="container">
+    <h1>IC BATTLE ZONE</h1>
+    <p class="subtitle">PLAYER WALLET</p>
 
-  <h1>IC BATTLE ZONE</h1>
-  <h2>Wallet Status</h2>
+    <section class="card">
+      <h2>My Coin Balance</h2>
+      <div class="balance" id="balance">Loading...</div>
+      <p class="muted" id="account">Checking account...</p>
+    </section>
 
-  <section>
-    <h3>Coin Balance</h3>
-    <p id="coinBalance">Loading...</p>
-  </section>
+    <section class="card">
+      <h2>Transaction History</h2>
+      <div id="history">Loading transactions...</div>
+    </section>
 
-  <section>
-    <h3>Deposit History</h3>
-    <div id="depositHistory">Loading...</div>
-  </section>
+    <p id="message" class="muted"></p>
+  </main>
 
-  <section>
-    <h3>Withdrawal History</h3>
-    <div id="withdrawalHistory">Loading...</div>
-  </section>
+  <script type="module">
+    import {
+      initializeApp,
+      getApps
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 
+    import {
+      getAuth,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+    import {
+      getFirestore,
+      doc,
+      collection,
+      query,
+      where,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // Firebase configuration from your index.html
+    const firebaseConfig = {
+      apiKey: "AIzaSyBbLmVe2TjtlxXaVc7Wcdh-WHH-LiGG9HA",
+      authDomain: "ic-battle-zonw.firebaseapp.com",
+      databaseURL: "https://ic-battle-zonw-default-rtdb.firebaseio.com",
+      projectId: "ic-battle-zonw",
+      storageBucket: "ic-battle-zonw.firebasestorage.app",
+      messagingSenderId: "960241240478",
+      appId: "1:960241240478:web:4e905accfb806dec51ee8f",
+      measurementId: "G-P7NNF26M9K"
+    };
+
+    const app = getApps().length
+      ? getApps()[0]
+      : initializeApp(firebaseConfig);
+
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const balanceElement = document.getElementById("balance");
+    const accountElement = document.getElementById("account");
+    const historyElement = document.getElementById("history");
+    const messageElement = document.getElementById("message");
+
+    let unsubscribeWallet = null;
+    let unsubscribeTransactions = null;
+
+    function showMessage(message, isError = false) {
+      messageElement.textContent = message;
+      messageElement.className = isError ? "error" : "muted";
+    }
+
+    function stopListeners() {
+      if (unsubscribeWallet) unsubscribeWallet();
+      if (unsubscribeTransactions) unsubscribeTransactions();
+
+      unsubscribeWallet = null;
+      unsubscribeTransactions = null;
+    }
+
+    function formatDate(timestamp) {
+      if (!timestamp) return "Date unavailable";
+
+      try {
+        const date = timestamp.toDate
+          ? timestamp.toDate()
+          : new Date(timestamp);
+
+        return date.toLocaleString();
+      } catch {
+        return "Date unavailable";
+      }
+    }
+
+    function showTransaction(transaction) {
+      const item = document.createElement("div");
+      item.className = "item";
+
+      const type = document.createElement("strong");
+      type.textContent = transaction.type || "Transaction";
+
+      const amount = document.createElement("p");
+      amount.textContent =
+        "Amount: " + Number(transaction.amount || 0) + " coins";
+
+      const description = document.createElement("p");
+      description.textContent =
+        transaction.description || "No description";
+
+      const date = document.createElement("p");
+      date.className = "muted";
+      date.textContent = formatDate(transaction.createdAt);
+
+      item.append(type, amount, description, date);
+
+      return item;
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      stopListeners();
+
+      if (!user) {
+        balanceElement.textContent = "--";
+        accountElement.textContent = "Not signed in";
+        historyElement.textContent =
+          "Please sign in through the main IC BATTLE ZONE website first.";
+        showMessage("Your existing player account is required.", true);
+        return;
+      }
+
+      accountElement.textContent = "Signed in: " + user.email;
+      showMessage("Connected to your player account.");
+
+      // Read-only wallet listener
+      unsubscribeWallet = onSnapshot(
+        doc(db, "wallets", user.uid),
+        (snapshot) => {
+          const wallet = snapshot.exists()
+            ? snapshot.data()
+            : { balance: 0 };
+
+          balanceElement.textContent =
+            Number(wallet.balance || 0) + " Coins";
+        },
+        (error) => {
+          balanceElement.textContent = "--";
+          showMessage("Wallet read error: " + error.message, true);
+        }
+      );
+
+      // Read-only transaction history listener
+      const transactionQuery = query(
+        collection(db, "transactions"),
+        where("uid", "==", user.uid)
+      );
+
+      unsubscribeTransactions = onSnapshot(
+        transactionQuery,
+        (snapshot) => {
+          historyElement.replaceChildren();
+
+          if (snapshot.empty) {
+            historyElement.textContent = "No transactions found.";
+            historyElement.className = "empty";
+            return;
+          }
+
+          historyElement.className = "";
+
+          const transactions = snapshot.docs.map(
+            (document) => document.data()
+          );
+
+          transactions.sort((a, b) => {
+            const dateA = a.createdAt?.seconds || 0;
+            const dateB = b.createdAt?.seconds || 0;
+            return dateB - dateA;
+          });
+
+          transactions.forEach((transaction) => {
+            historyElement.appendChild(
+              showTransaction(transaction)
+            );
+          });
+        },
+        (error) => {
+          historyElement.textContent =
+            "Could not load transaction history.";
+          showMessage("History error: " + error.message, true);
+        }
+      );
+    });
+  </script>
 </body>
 </html>
