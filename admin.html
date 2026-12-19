@@ -693,7 +693,7 @@ subscribeWithdrawalRequests(db, renderWithdrawalRequests, (e) => showBanner(e.me
         <div class="list-item">
           <strong>${p.username || "Player"}</strong> <span class="pill">${p.playerId || p.id}</span> <span class="pill">${p.status || "active"}</span>
           <div class="muted" style="margin-top:4px;">
-            FF UID: ${p.ffUid || "-"} • Wins: ${p.totalWins || 0} • Kills: ${p.totalKills || 0} • Pts: ${p.totalPoints || 0}
+            FF UID: ${p.freeFireUid || p.ffUid || "-"} • Wins: ${p.totalWins || 0} • Kills: ${p.totalKills || 0} • Pts: ${p.totalPoints || 0}
           </div>
           <div class="row">
             <button class="btn-ghost" onclick="window.__setStatus('${p.uid || p.id}', 'active')">Active</button>
@@ -720,7 +720,7 @@ subscribeWithdrawalRequests(db, renderWithdrawalRequests, (e) => showBanner(e.me
       if (!p) return;
       const username = prompt("Username:", p.username || "");
       if (username === null) return;
-      const ffUid = prompt("Free Fire UID:", p.ffUid || "");
+      const ffUid = prompt("Free Fire UID:", p.freeFireUid || p.ffUid || "");
       if (ffUid === null) return;
       const totalPoints = prompt("Total Points:", String(p.totalPoints ?? 0));
       if (totalPoints === null) return;
